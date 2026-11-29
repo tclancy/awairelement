@@ -1221,7 +1221,53 @@ const METRICS = {
       watts: payload.minisplit_watts,
       temp_unit_symbol: payload.temp_unit_symbol,
       watts_unit: payload.minisplit_watts_unit,
+      energy: payload.minisplit_energy,
     };
+  }
+
+  // The card's footer: roughly what the head on it cost to run over the range
+  // the chart above is showing (#168).
+  //
+  // Words rather than a number in the header, for `zoneNote`'s reason: the
+  // header's numbers are this instant and this one is the whole range, and
+  // putting a total beside a current reading is how the two get read as the
+  // same kind of thing. Hence also the period at the front -- the pressed
+  // range button is at the top of a page that is several screens long on a
+  // phone, so a total naming no period is a number with no denominator.
+  //
+  // `label` is that button's own text, read from the DOM rather than written
+  // here, which is the rule #108 set for the opening range: `web.RANGE_LABELS`
+  // is the one place a range is named, so renaming "7 days" moves this
+  // sentence with it.
+  //
+  // "≈" is load-bearing and so is "rough" in the issue that asked for this.
+  // The total is the energy the heads metered over their own report windows
+  // and nothing else in the house, at a supply rate with no delivery charge,
+  // taxes or fees on it, over the windows that were both reported AND datable.
+  // It is a floor on one appliance's cost, not a bill.
+  //
+  // Everything numeric arrives computed (`awair.energy`): this function picks
+  // a sentence and formats digits.
+  function costNote(energy, label) {
+    if (!energy || !energy.windows) {
+      return label + ": no metered draw, so nothing to cost";
+    }
+    const expired = energy.rate_expired
+      ? " (rate expired " + energy.rate_expires + ")"
+      : "";
+    return (
+      label + ": ≈ $" + fmt(energy.cost_usd, 2) + " to run · " +
+      fmt(energy.kwh, 2) + " kWh at $" + fmt(energy.rate_usd_per_kwh, 4) +
+      "/kWh" + expired
+    );
+  }
+
+  // The pressed range button's label, e.g. "Today". Read back out of the
+  // markup the server rendered from `web.RANGE_LABELS`, never written down
+  // here -- same reason as `opening` above.
+  function rangeLabel() {
+    const pressed = document.querySelector('.ranges button[aria-pressed="true"]');
+    return pressed ? pressed.textContent : "";
   }
 
   function makeRoomPlot(card, config, payload) {
@@ -1306,6 +1352,10 @@ const METRICS = {
           " " + tempUnit
       )
       .join(" · ");
+    card.querySelector(".cost").textContent = costNote(
+      payload.energy,
+      rangeLabel()
+    );
   }
 
   async function load() {
