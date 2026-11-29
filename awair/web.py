@@ -5,7 +5,7 @@ Run via: uv run --frozen gunicorn -b 0.0.0.0:8097 'awair.web:create_app()'
 
 import os
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from flask import Flask, abort, jsonify, render_template, request
 
@@ -13,6 +13,7 @@ from awair import (
     basement_watch,
     db,
     dewpoint,
+    energy,
     feeds,
     main_zone,
     minisplit,
@@ -663,6 +664,59 @@ def _metered_watts_of(delta_wh, window_start, window_close):
         )
     except (TypeError, ValueError):
         return None
+
+
+def _countable_windows(rows, columns, since_epoch):
+    """`[((start, close), delta_wh)]` for the report windows a card may bill.
+
+    The energy behind the azure Draw line, and *only* that: a row is counted
+    exactly when `_metered_watts_of` gives that row a number, so the cost under
+    a room card totals the windows drawn on it. A row whose window the bridge
+    could not date is drawn as no draw at all (see `_minisplit_on_grid`), and
+    billing it would put energy in the total that the chart above denies —
+    where leaving it out matches a visible break. It is an undercount either
+    way, and the honest undercount is the one the picture agrees with.
+
+    Keyed on the device's own window bounds, which is what makes
+    `energy.metered` able to de-duplicate: those bounds are the only thing on
+    the row that says "this is the window you have already seen" when the next
+    bridge cycle repeats it.
+
+    `rows` carries up to one carry window of rows from *before* the range —
+    `/api/series` reads them so the chart's left edge has something to hold —
+    and `since_epoch` is what keeps that lookback out of the total. Without it
+    every range would quietly bill one extra window, which on `today` shortly
+    after midnight is most of the figure.
+
+    Positions are derived from `columns` for `_head_humid_on_grid`'s reason:
+    the two heads are read with different column lists, and an index literal
+    here would be right for one of them.
+    """
+    delta_at = 1 + columns.index("delta_wh")
+    start_at = 1 + columns.index("window_start")
+    close_at = 1 + columns.index("window_close")
+    counted = []
+    for row in rows:
+        if row[0] < since_epoch:
+            continue
+        window = (row[start_at], row[close_at])
+        if _metered_watts_of(row[delta_at], *window) is not None:
+            counted.append((window, row[delta_at]))
+    return counted
+
+
+def _energy_payload(rows, columns, since_epoch):
+    """One room card's cost block, from the rows that card is already drawn from.
+
+    No query of its own: both endpoints already read `delta_wh` and the window
+    bounds for the Draw line, so the cost is a second reading of rows that are
+    in hand rather than a second scan of the table.
+
+    `date.today()` is the web process's local date, which is the same clock the
+    `today` range is cut against (`_since_for`) — so "the rate expired" flips
+    over at the same midnight the page's own day does.
+    """
+    return energy.payload(_countable_windows(rows, columns, since_epoch), date.today())
 
 
 # How long the bedroom head's own temperature stays on the Bedroom card after
@@ -1365,6 +1419,15 @@ def create_app(db_path=None):
                 "minisplit_temp": minisplit_temp,
                 "minisplit_watts": minisplit_watts,
                 "minisplit_watts_unit": "W",
+                # What that draw cost over the visible range (#168), for the
+                # Great room card's footer. A block rather than a bare number
+                # because the card states the rate it used and whether that
+                # rate is still live -- see `awair.energy`. Dining's, like
+                # every other `minisplit_*` key here; the bedroom head's rides
+                # `/api/bedroom-series` as `energy`.
+                "minisplit_energy": _energy_payload(
+                    minisplit_rows, _MINISPLIT_SERIES_COLUMNS, since.timestamp()
+                ),
                 # The dining head's own humidity, on the HUMIDITY grid (#156).
                 # `minisplit_humid` rather than `dining_humid` because every
                 # other `minisplit_*` key on this payload is already dining's
@@ -1402,9 +1465,11 @@ def create_app(db_path=None):
     def bedroom_series():
         """The bedroom head for the Bedroom card: temperature, setpoint, target, draw.
 
-        Temperatures in the display unit, the draw in `watts_unit`. Never the
-        raw status -- see `_BEDROOM_SERIES_COLUMNS`. An unconfigured bedroom
-        zone stores no rows, which is a 200 with empty traces.
+        Temperatures in the display unit, the draw in `watts_unit`, and since
+        #168 `energy`: what that draw cost over the range. Never the raw status
+        -- see `_BEDROOM_SERIES_COLUMNS`. An unconfigured bedroom zone stores
+        no rows, which is a 200 with empty traces and a cost block counting no
+        windows.
         """
         since, _ = _range_params()
         conn = connect()
@@ -1425,6 +1490,13 @@ def create_app(db_path=None):
                 ),
                 "temp_unit_symbol": units.symbol(unit),
                 "watts_unit": "W",
+                # #168. The same block `/api/series` ships as
+                # `minisplit_energy`, under the name the shared room-card
+                # factory reads -- `greatRoomPayload` renames dining's to
+                # match, the way it already renames that card's other traces.
+                "energy": _energy_payload(
+                    rows, _BEDROOM_SERIES_COLUMNS, since.timestamp()
+                ),
             }
         )
 

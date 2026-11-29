@@ -45,6 +45,21 @@ head reported no energy for, or the same bridge or mini-split-poller gap that br
 temperature beside it; a flat zero is a head that drew nothing, which is a reading
 rather than a gap.
 
+Under each of those two charts is one line of **rough cost**: the energy that head
+metered over the range on screen, and what that energy comes to at the electricity
+rate. Read it as a floor on one appliance rather than as a bill. The rate is the supply
+rate only — no delivery charge, no taxes, no fees — so the real cost of the same
+kilowatt-hours is higher; the total counts only the report windows the head both
+reported energy for and dated, which is the same set the Draw line above is drawn from,
+so a break in that line is energy missing from the figure too; and nothing is pro-rated
+at the edges, so a window straddling the left edge of the range is counted whole or not
+at all. The line names the rate it used and the period it covers. If it says **rate
+expired**, the rate on it lapsed on the date shown and the cost below it is being
+quoted at a price nobody is being billed any more — the number to fix is in
+`awair/energy.py`. A head that reported no datable energy over the range says so
+instead of showing a zero, because no draw to cost and a cost of nothing are different
+answers.
+
 ## Main zone humidity
 
 **Main zone humidity** is the great room — the room the wood stove is in — against the

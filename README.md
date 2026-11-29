@@ -267,6 +267,17 @@ ingestion, so a wrong URL or 401 just gets logged.)
   than an endpoint of its own: all three of its traces are already on that
   payload, on one grid, converted once. Screenshots in `docs/screenshots/`
   (`156-*`), taken against a seeded database at 1440 and 390, light and dark.
+- **Roughly what each head cost to run** (#168) — a footer under each room
+  card: the energy its head metered over the range on screen, and that energy
+  at Tom's supply rate. It is a floor on one appliance, not a bill. The rate is
+  **supply only** — no delivery charge, no taxes, no fees — the total covers
+  only report windows the head both reported energy for *and* dated (the same
+  windows the card's Draw line is drawn from, so the figure and the picture
+  agree), and nothing is pro-rated across the edges of the range. The rate
+  lives in `awair.energy` with the date it expires beside it, and the card
+  prints `(rate expired …)` past that date rather than quoting a dead number
+  silently: nothing here can learn the new rate, so saying so is the most it
+  can do. Updating it is those two constants and nothing else.
 - **One humidity chart** (#156) — the same idea for the other quantity, and it
   needed two new feeds rather than a rearrangement: the basement sensor's
   humidity (a second GET against the AHT module's other entity) and each mini

@@ -376,6 +376,21 @@ main {
 .card .note {
   margin: 0 0 4px; font-size: 12px; color: var(--ink-muted);
 }
+/* The room cards' rough electricity cost (#168). The same recessive 12px
+   `.note` is, because it is the same kind of line -- a sentence about the card
+   rather than a number on it -- but under the chart instead of over it, which
+   is the whole reason it is a second class and not that one: a caption about
+   the range the chart just drew belongs after the drawing.
+
+   `margin-top` is what the `.card`'s own 4px bottom padding cannot supply: the
+   element directly above is the uPlot legend, whose reserved rows end flush.
+   `tabular-nums` for the reason the header and the legend have it -- this line
+   carries three numbers and the page reloads every five minutes, so
+   proportional digits would make it twitch in place. */
+.card .cost {
+  margin: 4px 0 6px; font-size: 12px; color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
 /* The Bedroom card has five legend entries (time, Head, Setpoint, Target,
    Draw) -- the same count as the precipitation card, so the same three rows.
    Keyed to that card by name rather than to `[data-room]`, because the Great
@@ -472,13 +487,21 @@ main {
      there with no card here draws nowhere, which is what
      `test_every_room_card_in_the_markup_has_a_config_and_the_other_way_round`
      is for. #}
+  {# `.cost` is the card's FOOTER and the one line on this page that sits under
+     a chart rather than over it (#168): it is about the whole of the area the
+     chart just drew, so it reads after it the way a caption does, where the
+     header's numbers are about this instant and read before. Never hidden and
+     never empty, for the reason `.note` is not -- a card that is always one
+     line taller is a layout, where one that grows is a jump. #}
   <section class="card" data-room="great-room">
     <h2><span class="dot"></span><span class="name"></span> <span class="unit"></span><span class="now"></span></h2>
     <div class="plot"></div>
+    <p class="cost"></p>
   </section>
   <section class="card" data-room="bedroom">
     <h2><span class="dot"></span><span class="name"></span> <span class="unit"></span><span class="now"></span></h2>
     <div class="plot"></div>
+    <p class="cost"></p>
   </section>
 </main>
 <section id="events">
