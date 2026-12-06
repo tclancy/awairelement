@@ -13,11 +13,10 @@ What these hold:
   that simply added everything up passes every other test in this file.
 - "No windows" and "windows that metered nothing" are different answers, and
   the count is what tells them apart.
-- `rate_expired` flips the day after the rate's last day, and is asserted on
-  both sides of that date rather than on today's.
+- The published block carries the rate it costed at, so the card can name it.
+  #170 retired the expiry date that used to ride beside it; the rate being
+  pinned here is what a wrong one now trips over.
 """
-
-from datetime import date
 
 import pytest
 
@@ -30,17 +29,16 @@ def _windows(*pairs):
 
 
 def test_the_rate_is_the_one_tom_is_billed():
-    """#168 names it, and the cards print it: 10.86 cents a kilowatt-hour."""
-    assert energy.RATE_USD_PER_KWH == 0.1086
-    assert energy.RATE_EXPIRES_ON == date(2026, 11, 30)
+    """#170 names it, and the cards print it: 14.01 cents a kilowatt-hour."""
+    assert energy.RATE_USD_PER_KWH == 0.1401
 
 
 def test_the_cost_is_the_published_energy_at_the_published_rate():
     """The card prints three numbers and two of them have to explain the third."""
-    block = energy.payload(_windows(("a", "b", 10_000.0)), date(2026, 11, 29))
+    block = energy.payload(_windows(("a", "b", 10_000.0)))
     assert block["kwh"] == 10.0
     assert block["windows"] == 1
-    assert block["cost_usd"] == pytest.approx(1.09)
+    assert block["cost_usd"] == pytest.approx(1.40)
     assert block["kwh"] * block["rate_usd_per_kwh"] == pytest.approx(
         block["cost_usd"], abs=0.005
     )
@@ -71,7 +69,7 @@ def test_distinct_windows_all_count():
 
 
 def test_no_windows_at_all_reads_as_no_windows_rather_than_as_free():
-    block = energy.payload([], date(2026, 11, 29))
+    block = energy.payload([])
     assert block["windows"] == 0
     assert block["kwh"] == 0.0
     assert block["cost_usd"] == 0.0
@@ -79,33 +77,31 @@ def test_no_windows_at_all_reads_as_no_windows_rather_than_as_free():
 
 def test_a_window_that_metered_nothing_is_a_real_zero():
     """A head that ran and drew nothing is not the same as a head not reporting."""
-    block = energy.payload(_windows(("09:00", "09:10", 0.0)), date(2026, 11, 29))
+    block = energy.payload(_windows(("09:00", "09:10", 0.0)))
     assert block["windows"] == 1
     assert block["cost_usd"] == 0.0
 
 
-@pytest.mark.parametrize(
-    ("today", "expired"),
-    [
-        (date(2026, 11, 1), False),
-        (date(2026, 11, 30), False),
-        (date(2026, 12, 1), True),
-        (date(2027, 6, 14), True),
-    ],
-)
-def test_the_rate_reads_as_expired_the_day_after_its_last_day(today, expired):
-    """Its last day is still a day it is the rate, which is what `>` buys."""
-    block = energy.payload([], today)
-    assert block["rate_expired"] is expired
-    assert block["rate_expires"] == "2026-11-30"
+def test_the_block_publishes_the_rate_it_costed_at_and_no_expiry():
+    """#170: the card names the rate; the date that used to ride along is gone.
+
+    Both halves matter. The rate has to be on the block or the footer cannot
+    print it and a total at a moved rate reads as a fact. The expiry keys have
+    to be *off* it, or `payload` is still computing a date nothing renders --
+    which is how the stale-date parenthesis #170 removed would grow back.
+    """
+    block = energy.payload([])
+    assert block["rate_usd_per_kwh"] == energy.RATE_USD_PER_KWH
+    assert not {"rate_expires", "rate_expired"} & set(block)
+    assert not hasattr(energy, "RATE_EXPIRES_ON")
 
 
 def test_the_published_energy_keeps_a_digit_the_card_does_not_print():
-    """At this rate a cent is about 92 Wh, so two decimals of kWh is coarse.
+    """At this rate a cent is about 71 Wh, so two decimals of kWh is coarse.
 
     The card prints `kwh` to two places; publishing it rounded to two would
     make a 15 Wh window read as `0.01 kWh` and `$0.00`, where the third decimal
     keeps the published energy able to explain the published cost.
     """
-    block = energy.payload(_windows(("a", "b", 15.0)), date(2026, 11, 29))
+    block = energy.payload(_windows(("a", "b", 15.0)))
     assert block["kwh"] == 0.015

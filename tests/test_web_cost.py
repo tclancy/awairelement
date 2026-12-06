@@ -105,12 +105,18 @@ def test_the_bedroom_card_is_billed_its_heads_metered_energy(seed, client):
 
 
 def test_the_great_room_card_is_billed_the_dining_heads_metered_energy(seed, client):
-    """Off `/api/series`, which is the payload that card is drawn from (#156)."""
+    """Off `/api/series`, which is the payload that card is drawn from (#156).
+
+    The dollar figure is one kilowatt-hour at `energy.RATE_USD_PER_KWH`, spelled
+    out rather than computed: a literal is what makes a rate change land here
+    as a red test, where recomputing it from the constant would pass at any
+    rate at all.
+    """
     seed(*[_row(_ago(hours=n), head="dining") for n in range(1, 21)])
     cost = _great_room_cost(client)
     assert cost["windows"] == 20
     assert cost["kwh"] == pytest.approx(1.0)
-    assert cost["cost_usd"] == pytest.approx(0.11)
+    assert cost["cost_usd"] == pytest.approx(0.14)
 
 
 @pytest.mark.parametrize(
@@ -281,14 +287,37 @@ def test_the_footer_names_its_period_from_the_range_buttons_not_from_the_js():
         )
 
 
-def test_the_footer_says_the_rate_lapsed_rather_than_quoting_it_silently():
-    """Nothing here can learn the new rate; saying so is the most it can do."""
-    assert "rate_expired" in _cost_note()
-    assert "expired" in _cost_note().lower()
-    assert energy.RATE_EXPIRES_ON.isoformat() not in DASHBOARD_JS, (
-        "the expiry date is written into dashboard.js as well as into "
-        "awair.energy, so moving the rate forward would leave a stale date "
-        "on the card"
+def test_the_footer_names_the_rate_and_reads_it_off_the_payload():
+    """`awair.energy` is the one place the rate lives, and the card says it.
+
+    Two halves of #170's replacement for the expiry parenthesis it removed.
+    The footer has to *print* the rate, because a bare total quoted at a rate
+    Tom no longer pays is a wrong number with nothing on the page to catch it.
+    And it has to print the one off the payload: a literal in `dashboard.js`
+    would be a second copy of `RATE_USD_PER_KWH` that nothing keeps in step,
+    which is the failure the old date guard was really about.
+    """
+    note = _cost_note()
+    assert "rate_usd_per_kwh" in note and "/kWh" in note, (
+        "the footer no longer names the rate it costed at, so a total at a "
+        "moved rate reads as a fact"
+    )
+    for literal in (str(energy.RATE_USD_PER_KWH), f"{energy.RATE_USD_PER_KWH:.4f}"):
+        assert literal not in DASHBOARD_JS, (
+            f"the rate {literal} is written into dashboard.js as well as into "
+            "awair.energy, so moving it would leave a stale number on the card"
+        )
+
+
+def test_the_footer_grew_no_expiry_parenthesis_back():
+    """#170 took it out; the keys that fed it are gone from the payload too.
+
+    Pinned because the removal is the ask, and "the text is gone" is the kind
+    of thing a later edit restores from an old docstring without noticing.
+    """
+    assert "expired" not in _cost_note().lower(), (
+        "the footer is back to printing a rate-expired note, which #170 "
+        "removed along with the date that drove it"
     )
 
 

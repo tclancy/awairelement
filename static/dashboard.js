@@ -1246,19 +1246,23 @@ const METRICS = {
   // taxes or fees on it, over the windows that were both reported AND datable.
   // It is a floor on one appliance's cost, not a bill.
   //
+  // The rate is named rather than only applied, and it is read off the payload
+  // rather than written here (`awair.energy.RATE_USD_PER_KWH` is the one place
+  // it lives): a total quoted at a rate that has since moved is then wrong on
+  // the face of the line instead of silently wrong. #170 dropped the "(rate
+  // expired …)" parenthesis this line used to grow once its companion date
+  // passed -- see `awair/energy.py` for why the date went with it.
+  //
   // Everything numeric arrives computed (`awair.energy`): this function picks
   // a sentence and formats digits.
   function costNote(energy, label) {
     if (!energy || !energy.windows) {
       return label + ": no metered draw, so nothing to cost";
     }
-    const expired = energy.rate_expired
-      ? " (rate expired " + energy.rate_expires + ")"
-      : "";
     return (
       label + ": ≈ $" + fmt(energy.cost_usd, 2) + " to run · " +
       fmt(energy.kwh, 2) + " kWh at $" + fmt(energy.rate_usd_per_kwh, 4) +
-      "/kWh" + expired
+      "/kWh"
     );
   }
 

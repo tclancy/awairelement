@@ -274,10 +274,13 @@ ingestion, so a wrong URL or 401 just gets logged.)
   only report windows the head both reported energy for *and* dated (the same
   windows the card's Draw line is drawn from, so the figure and the picture
   agree), and nothing is pro-rated across the edges of the range. The rate
-  lives in `awair.energy` with the date it expires beside it, and the card
-  prints `(rate expired …)` past that date rather than quoting a dead number
-  silently: nothing here can learn the new rate, so saying so is the most it
-  can do. Updating it is those two constants and nothing else.
+  lives in `awair.energy.RATE_USD_PER_KWH` and nowhere else; updating it is
+  that one constant. The card prints the rate it used beside the total rather
+  than only the total, so a figure costed at a rate that has since moved is
+  wrong on the face of the line instead of silently wrong — #170 moved the
+  rate to **$0.1401/kWh** and took out the companion expiry date and its
+  `(rate expired …)` note, which was a second fact to keep in step and, once
+  past, a parenthesis about a month on every card.
 - **One humidity chart** (#156) — the same idea for the other quantity, and it
   needed two new feeds rather than a rearrangement: the basement sensor's
   humidity (a second GET against the AHT module's other entity) and each mini
