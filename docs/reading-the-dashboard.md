@@ -53,9 +53,9 @@ kilowatt-hours is higher; the total counts only the report windows the head both
 reported energy for and dated, which is the same set the Draw line above is drawn from,
 so a break in that line is energy missing from the figure too; and nothing is pro-rated
 at the edges, so a window straddling the left edge of the range is counted whole or not
-at all. The line names the rate it used and the period it covers. If it says **rate
-expired**, the rate on it lapsed on the date shown and the cost below it is being
-quoted at a price nobody is being billed any more — the number to fix is in
+at all. The line names the rate it used and the period it covers — so if the rate on
+it is not the one on your bill, the cost beside it is being quoted at a price nobody
+is being billed any more, and the number to fix is `RATE_USD_PER_KWH` in
 `awair/energy.py`. A head that reported no datable energy over the range says so
 instead of showing a zero, because no draw to cost and a cost of nothing are different
 answers.

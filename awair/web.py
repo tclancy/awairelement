@@ -5,7 +5,7 @@ Run via: uv run --frozen gunicorn -b 0.0.0.0:8097 'awair.web:create_app()'
 
 import os
 import sqlite3
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from flask import Flask, abort, jsonify, render_template, request
 
@@ -711,12 +711,8 @@ def _energy_payload(rows, columns, since_epoch):
     No query of its own: both endpoints already read `delta_wh` and the window
     bounds for the Draw line, so the cost is a second reading of rows that are
     in hand rather than a second scan of the table.
-
-    `date.today()` is the web process's local date, which is the same clock the
-    `today` range is cut against (`_since_for`) — so "the rate expired" flips
-    over at the same midnight the page's own day does.
     """
-    return energy.payload(_countable_windows(rows, columns, since_epoch), date.today())
+    return energy.payload(_countable_windows(rows, columns, since_epoch))
 
 
 # How long the bedroom head's own temperature stays on the Bedroom card after
