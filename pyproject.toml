@@ -15,7 +15,7 @@ dependencies = [
     # scope, so the web worker and the other four pollers never load it: the
     # module has to stay importable (`awair.feeds` reads its cadence) without
     # dragging an async HTTP stack into a process that makes no VeSync calls.
-    "pyvesync>=3.5.1",
+    "pyvesync>=3.6.0",
 ]
 
 [dependency-groups]
