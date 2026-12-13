@@ -193,7 +193,7 @@ requires-dist = [
     { name = "astral", specifier = ">=3.2" },
     { name = "flask", specifier = ">=3.1.3" },
     { name = "gunicorn", specifier = ">=27.0.1" },
-    { name = "pyvesync", specifier = ">=3.5.1" },
+    { name = "pyvesync", specifier = ">=3.6.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -901,15 +901,15 @@ wheels = [
 
 [[package]]
 name = "pyvesync"
-version = "3.5.1"
+version = "3.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "mashumaro", extra = ["orjson"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4c/b4/50217fc4effc7e8dcf597b98a5bfbf271209e085cf553744d6b6cc23c380/pyvesync-3.5.1.tar.gz", hash = "sha256:8a8460a087487d50c6571ed69530c42783e7d5df278d6bcf7080d7febdef663b", size = 161922, upload-time = "2026-11-08T04:48:19.81Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/ef/072bd1e67bedca22eca2f3685a9143ecd9bb0633e44f4ad7bef23d6ea961/pyvesync-3.6.0.tar.gz", hash = "sha256:93cda29bbe2afbe83b56d4a725e9805ae46174281473b2fb945109015f682104", size = 187132, upload-time = "2026-12-02T06:27:39.842Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b5/6d/d104782cc4453df43bd3078e14133a1e2f03190a2cee179e44297229ef46/pyvesync-3.5.1-py3-none-any.whl", hash = "sha256:48560d3851478f2dcc08e7b92dda6680a979492bad57add89192ff3a65e219d5", size = 175363, upload-time = "2026-11-08T04:48:18.405Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/6d/3ad6f8a9ba91aacf7ea6ca358b06c0b46107be49a056d9ed2e07766c8174/pyvesync-3.6.0-py3-none-any.whl", hash = "sha256:c0acbc2e8b038a57818f438f7d3ec431ac11525fc37656aa783f8e612bfc7092", size = 200299, upload-time = "2026-12-02T06:27:38.614Z" },
 ]
 
 [[package]]
