@@ -941,12 +941,17 @@ def _head_watts_on_grid(rows, grid):
 def _power_today_payload(dining_rows, bedroom_rows, solar_rows, since, now):
     """Diverging 5-minute watts payload for `/api/power?range=today`."""
     since_epoch = since.timestamp()
-    grid = _grid(since_epoch, now.timestamp(), power.TODAY_BUCKET_SECONDS)
-    dining_windows = _countable_windows(
-        dining_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    until_epoch = now.timestamp()
+    grid = _grid(since_epoch, until_epoch, power.TODAY_BUCKET_SECONDS)
+    dining_windows = power.windows_in_range(
+        _countable_windows(dining_rows, _POWER_MINISPLIT_COLUMNS, since_epoch),
+        since_epoch,
+        until_epoch,
     )
-    bedroom_windows = _countable_windows(
-        bedroom_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    bedroom_windows = power.windows_in_range(
+        _countable_windows(bedroom_rows, _POWER_MINISPLIT_COLUMNS, since_epoch),
+        since_epoch,
+        until_epoch,
     )
     solar_in_range = [(ep, w) for ep, w in solar_rows if ep >= since_epoch]
     return {
@@ -991,11 +996,15 @@ def _power_daily_payload(dining_rows, bedroom_rows, solar_rows, since, now, tz):
     """Diverging daily kWh bar payload for `/api/power?range=7d|30d`."""
     since_epoch = since.timestamp()
     until_epoch = now.timestamp()
-    dining_windows = _countable_windows(
-        dining_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    dining_windows = power.windows_in_range(
+        _countable_windows(dining_rows, _POWER_MINISPLIT_COLUMNS, since_epoch),
+        since_epoch,
+        until_epoch,
     )
-    bedroom_windows = _countable_windows(
-        bedroom_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    bedroom_windows = power.windows_in_range(
+        _countable_windows(bedroom_rows, _POWER_MINISPLIT_COLUMNS, since_epoch),
+        since_epoch,
+        until_epoch,
     )
     solar_in_range = [
         (ep, w) for ep, w in solar_rows if since_epoch <= ep <= until_epoch

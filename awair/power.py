@@ -55,6 +55,23 @@ def _local_days(since, until, tz):
     return days
 
 
+def windows_in_range(windows, since_epoch, until_epoch):
+    """Filter report windows to those whose `window_close` is in `[since_epoch, until_epoch]`.
+
+    Keeps `/api/power` daily bars and their `summary` / Net kWh totals locked
+    to the exact same set of windows: a pre-midnight window re-reported by the
+    bridge after midnight (or held by an idle head) is excluded from both the
+    bars and the billed summary rather than dropped from the chart while still
+    counted in the totals.
+    """
+    kept = []
+    for (start_iso, close_iso), delta_wh in windows:
+        close_epoch = datetime.fromisoformat(close_iso).timestamp()
+        if since_epoch <= close_epoch <= until_epoch:
+            kept.append(((start_iso, close_iso), delta_wh))
+    return kept
+
+
 def _daily_minisplit_kwh(windows, tz):
     """Map local `"YYYY-MM-DD"` -> `kwh` over deduplicated report windows.
 

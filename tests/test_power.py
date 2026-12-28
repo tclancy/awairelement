@@ -375,6 +375,44 @@ def test_api_power_daily_flags_missing_solar_once_today_reaches_threshold(
     assert body["summary"]["solar_missing_days"] == 1
 
 
+def test_api_power_daily_excludes_pre_midnight_held_window_from_summary(
+    tmp_path, monkeypatch
+):
+    """A pre-midnight window re-reported after midnight must not inflate summary."""
+    est = timezone(timedelta(hours=-5))
+    now_local = datetime(2026, 12, 27, 12, 0, tzinfo=est)
+    monkeypatch.setattr(
+        web, "_power_now_and_tz", lambda: (now_local.astimezone(UTC), est)
+    )
+
+    db_path = tmp_path / "power.db"
+    conn = db.connect(db_path)
+    # 7d starts at 2026-12-21 00:00 EST. This window closed on 2026-12-20 23:55 EST
+    # but was re-reported by the bridge at 2026-12-21 00:05 EST (after since).
+    held_start = datetime(2026, 12, 20, 23, 40, tzinfo=est).astimezone(UTC)
+    held_close = datetime(2026, 12, 20, 23, 55, tzinfo=est).astimezone(UTC)
+    reported_after_midnight = datetime(2026, 12, 21, 0, 5, tzinfo=est).astimezone(UTC)
+    db.insert_minisplit_reading(
+        conn,
+        {
+            **_ms_row(reported_after_midnight, head="dining", delta_wh=5000.0),
+            "window_start": held_start.isoformat(),
+            "window_close": held_close.isoformat(),
+        },
+    )
+    # One legitimate in-range window on Dec 21.
+    in_range = datetime(2026, 12, 21, 10, 0, tzinfo=est).astimezone(UTC)
+    db.insert_minisplit_reading(conn, _ms_row(in_range, head="dining", delta_wh=2000.0))
+    conn.close()
+
+    client = web.create_app(str(db_path)).test_client()
+    body = client.get("/api/power?range=7d").get_json()
+    bar_sum = sum(v for v in body["dining_kwh"] if v is not None)
+    assert bar_sum == pytest.approx(2.0)
+    assert body["summary"]["dining_kwh"] == pytest.approx(2.0)
+    assert body["summary"]["minisplit_kwh"] == pytest.approx(2.0)
+
+
 def test_solar_carry_window_derives_from_source_interval(monkeypatch):
     monkeypatch.setattr(solar_production, "SOURCE_INTERVAL_SECONDS", 600)
     assert web._solar_carry_max_age_seconds() == 1200
