@@ -18,7 +18,9 @@ from awair import (
     main_zone,
     minisplit,
     outdoor,
+    power,
     solar,
+    solar_production,
     spikes,
     timing,
     units,
@@ -326,11 +328,15 @@ def _since_for(spec):
     return datetime.now(UTC) - timedelta(days=spec["days"])
 
 
-def _range_params():
+def _range_name_and_spec():
     name = request.args.get("range", DEFAULT_RANGE)
     if name not in RANGES:
         abort(400, f"range must be one of {sorted(RANGES)}")
-    spec = RANGES[name]
+    return name, RANGES[name]
+
+
+def _range_params():
+    _, spec = _range_name_and_spec()
     return _since_for(spec), spec["bucket_seconds"]
 
 
@@ -904,7 +910,99 @@ PLACE_SERIES = {
     "humidifier": ("Humidifier", "--series-humidifier"),
 }
 
-#: The dew point card's series, in `feeds.FEEDS` order, as the template
+#: How many quarter-hour solar intervals one solar observation stays on the
+#: `today` diverging-watts grid before a missed poll becomes a gap (#179).
+#: Two, for `_OUTDOOR_CARRY_INTERVALS`' reason: one skipped poll is bridged,
+#: a longer silence draws as a break rather than a flat production line.
+_SOLAR_CARRY_INTERVALS = 2
+
+#: The mini split columns `/api/power` reads per head.
+_POWER_MINISPLIT_COLUMNS = ("delta_wh", "window_start", "window_close")
+
+
+def _solar_carry_max_age_seconds():
+    """How long one solar reading may be held onto the `today` watts grid.
+
+    A function rather than a constant so derivation from
+    `solar_production.SOURCE_INTERVAL_SECONDS` is observable in tests.
+    """
+    return _SOLAR_CARRY_INTERVALS * solar_production.SOURCE_INTERVAL_SECONDS
+
+
+def _head_watts_on_grid(rows, grid):
+    """One mini split head's metered watts carried onto `grid`."""
+    points = [
+        (epoch, _metered_watts_of(delta_wh, start, close))
+        for epoch, delta_wh, start, close in rows
+    ]
+    return carry_forward(points, grid, _minisplit_carry_max_age_seconds())
+
+
+def _power_today_payload(dining_rows, bedroom_rows, solar_rows, since, now):
+    """Diverging 5-minute watts payload for `/api/power?range=today`."""
+    since_epoch = since.timestamp()
+    grid = _grid(since_epoch, now.timestamp(), power.TODAY_BUCKET_SECONDS)
+    dining_windows = _countable_windows(
+        dining_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    )
+    bedroom_windows = _countable_windows(
+        bedroom_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    )
+    solar_in_range = [(ep, w) for ep, w in solar_rows if ep >= since_epoch]
+    return {
+        "mode": "watts",
+        "unit": "W",
+        "t": grid,
+        "solar_w": carry_forward(solar_rows, grid, _solar_carry_max_age_seconds()),
+        "dining_w": _head_watts_on_grid(dining_rows, grid),
+        "bedroom_w": _head_watts_on_grid(bedroom_rows, grid),
+        "summary": power.summary(
+            dining_windows,
+            bedroom_windows,
+            solar_in_range,
+            solar_production.SOURCE_INTERVAL_SECONDS,
+        ),
+    }
+
+
+def _power_daily_payload(dining_rows, bedroom_rows, solar_rows, since, now):
+    """Diverging daily kWh bar payload for `/api/power?range=7d|30d`."""
+    since_epoch = since.timestamp()
+    tz = datetime.now().astimezone().tzinfo
+    dining_windows = _countable_windows(
+        dining_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    )
+    bedroom_windows = _countable_windows(
+        bedroom_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
+    )
+    solar_in_range = [(ep, w) for ep, w in solar_rows if ep >= since_epoch]
+    bars = power.daily_bars(
+        dining_windows,
+        bedroom_windows,
+        solar_in_range,
+        since,
+        now,
+        tz,
+        solar_production.SOURCE_INTERVAL_SECONDS,
+    )
+    partial_days = sum(1 for flag in bars["solar_partial"] if flag)
+    missing_days = sum(1 for val in bars["solar_kwh"] if val is None)
+    return {
+        "mode": "daily_kwh",
+        "unit": "kWh",
+        **bars,
+        "summary": power.summary(
+            dining_windows,
+            bedroom_windows,
+            solar_in_range,
+            solar_production.SOURCE_INTERVAL_SECONDS,
+            solar_partial_days=partial_days,
+            solar_missing_days=missing_days,
+        ),
+    }
+
+
+#: The dew point card's series, in `feeds.MOISTURE_FEEDS` order, as the template
 #: renders them: one `<span class="place">` per entry, read back by
 #: `dashboard.js`. The server owns the list for the same reason it owns the
 #: range buttons (#108) -- a copy in the JS is a copy nothing keeps in step.
@@ -914,7 +1012,7 @@ DEWPOINT_PLACES = tuple(
         "label": PLACE_SERIES[feed.name][0],
         "color_var": PLACE_SERIES[feed.name][1],
     }
-    for feed in feeds.FEEDS
+    for feed in feeds.MOISTURE_FEEDS
     if feed.name in PLACE_SERIES
 )
 
@@ -1083,13 +1181,13 @@ def _latest_of(values):
 
 
 def _moisture_rows(conn, since, bucket_seconds):
-    """Every feed's `(epoch, temp_c, humid)` rows for the range, by feed name.
+    """Every moisture feed's `(epoch, temp_c, humid)` rows for the range.
 
-    One read per feed, each from one carry window before `since`, for the
-    reason `/api/series` reads its overlays that way: the observation current
-    at the left edge was published before it, so reading from `since` leaves
-    the first stamps with nothing at or before them and draws a healthy feed
-    with a blank first bucket.
+    One read per moisture feed, each from one carry window before `since`, for
+    the reason `/api/series` reads its overlays that way: the observation
+    current at the left edge was published before it, so reading from `since`
+    leaves the first stamps with nothing at or before them and draws a healthy
+    feed with a blank first bucket.
     """
     return {
         feed.name: main_zone.humidity_rows(
@@ -1098,20 +1196,20 @@ def _moisture_rows(conn, since, bucket_seconds):
             since
             - timedelta(seconds=_moisture_carry_max_age_seconds(feed, bucket_seconds)),
         )
-        for feed in feeds.FEEDS
+        for feed in feeds.MOISTURE_FEEDS
     }
 
 
 def _dew_point_series(rows, grid, bucket_seconds, unit):
-    """One dew point trace per feed, on the shared grid, in display units.
+    """One dew point trace per moisture feed, on the shared grid, in display units.
 
-    Keyed and ordered by `feeds.FEEDS`, which is what makes the dew point
-    card a card about *every* place that records a temperature and a humidity
-    rather than about the five somebody remembered.
+    Keyed and ordered by `feeds.MOISTURE_FEEDS`, which is what makes the dew
+    point card a card about *every* place that records a temperature and a
+    humidity rather than about the five somebody remembered.
     """
     return {
         feed.name: _dew_point_on_grid(rows[feed.name], grid, feed, bucket_seconds, unit)
-        for feed in feeds.FEEDS
+        for feed in feeds.MOISTURE_FEEDS
     }
 
 
@@ -1495,6 +1593,47 @@ def create_app(db_path=None):
                 ),
             }
         )
+
+    @app.get("/api/power")
+    def power_series():
+        """Combined mini split draw vs gross solar production (Option A, #179).
+
+        One shared linear ruler for every electrical series on the page:
+        - `range=today`: 5-minute diverging power curves (`+W` solar above zero,
+          `−W` dining + bedroom stacked below zero).
+        - `range=7d` / `range=30d`: diverging daily energy bars (`+kWh` solar
+          above zero, `−kWh` dining + bedroom stacked below zero, plus net
+          balance and partial-coverage indicators).
+
+        Missing solar or mini split readings are `null`, never `0`. When no
+        solar rows exist yet, the card still renders combined mini split draw
+        and honest all-in Rate R cost.
+        """
+        range_name, spec = _range_name_and_spec()
+        since = _since_for(spec)
+        now = datetime.now(UTC)
+        ms_lookback = since - timedelta(seconds=_minisplit_carry_max_age_seconds())
+        solar_lookback = since - timedelta(seconds=_solar_carry_max_age_seconds())
+        conn = connect()
+        try:
+            dining_rows = db.minisplit_readings_since(
+                conn, minisplit.DINING, _POWER_MINISPLIT_COLUMNS, ms_lookback
+            )
+            bedroom_rows = db.minisplit_readings_since(
+                conn, minisplit.BEDROOM, _POWER_MINISPLIT_COLUMNS, ms_lookback
+            )
+            solar_rows = db.solar_readings_since(conn, solar_lookback)
+        finally:
+            conn.close()
+        if range_name == "today":
+            body = _power_today_payload(
+                dining_rows, bedroom_rows, solar_rows, since, now
+            )
+        else:
+            body = _power_daily_payload(
+                dining_rows, bedroom_rows, solar_rows, since, now
+            )
+        return jsonify(body)
 
     @app.get("/api/humidity")
     def humidity():

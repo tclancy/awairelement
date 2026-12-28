@@ -391,6 +391,29 @@ HUMIDIFIER_COLUMNS = (
     "filter_life",
 )
 
+# SolarEdge gross array production polled from `parsons-pulse` (#179).
+#
+# `ts` is the SolarEdge quarter-hour sample timestamp (`measurementTime`,
+# normalized to UTC ISO-8601), NOT our poll clock: `parsons-pulse` serves a
+# 3-day window so missed polls backfill cleanly and `ON CONFLICT(ts) DO NOTHING`
+# makes repeated reads idempotent. `watts` is nullable REAL — missing samples
+# stay NULL rather than being coerced to 0.
+SOLAR_COLUMNS_DDL = """
+    ts TEXT NOT NULL PRIMARY KEY,
+    received_at TEXT NOT NULL,
+    watts REAL,
+    status TEXT
+"""
+
+SCHEMA += "\nCREATE TABLE IF NOT EXISTS solar_readings (" + SOLAR_COLUMNS_DDL + ");\n"
+
+SOLAR_COLUMNS = (
+    "ts",
+    "received_at",
+    "watts",
+    "status",
+)
+
 OUTDOOR_COLUMNS = (
     "ts",
     "received_at",
@@ -484,6 +507,7 @@ FEED_COLUMNS = {
     "outdoor_readings": OUTDOOR_COLUMNS,
     "minisplit_readings": MINISPLIT_COLUMNS,
     "humidifier_readings": HUMIDIFIER_COLUMNS,
+    "solar_readings": SOLAR_COLUMNS,
 }
 
 
@@ -1070,6 +1094,65 @@ def insert_humidifier_reading(conn: sqlite3.Connection, reading: dict) -> bool:
         raise
     conn.commit()
     return cursor.rowcount == 1
+
+
+def insert_solar_reading(conn: sqlite3.Connection, reading: dict) -> bool:
+    """Insert one solar production reading. False if `ts` is already stored (#179).
+
+    `ON CONFLICT(ts) DO NOTHING` rather than `INSERT OR IGNORE` so a NOT NULL
+    violation raises instead of reporting a duplicate.
+    """
+    placeholders = ", ".join(f":{col}" for col in SOLAR_COLUMNS)
+    try:
+        cursor = conn.execute(
+            f"INSERT INTO solar_readings ({', '.join(SOLAR_COLUMNS)})"
+            f" VALUES ({placeholders}) ON CONFLICT(ts) DO NOTHING",
+            reading,
+        )
+    except sqlite3.Error:
+        conn.rollback()
+        raise
+    conn.commit()
+    return cursor.rowcount == 1
+
+
+def insert_solar_readings(conn: sqlite3.Connection, readings: list[dict]) -> int:
+    """Insert a batch of solar readings in one transaction; return rows inserted.
+
+    Idempotent on `ts` (`ON CONFLICT(ts) DO NOTHING`), so polling a 72-hour
+    backfill window from `parsons-pulse` inserts only newly arrived quarter-hours
+    without duplicating earlier samples.
+    """
+    if not readings:
+        return 0
+    placeholders = ", ".join(f":{col}" for col in SOLAR_COLUMNS)
+    sql = (
+        f"INSERT INTO solar_readings ({', '.join(SOLAR_COLUMNS)})"
+        f" VALUES ({placeholders}) ON CONFLICT(ts) DO NOTHING"
+    )
+    inserted = 0
+    try:
+        for reading in readings:
+            cursor = conn.execute(sql, reading)
+            inserted += cursor.rowcount
+    except sqlite3.Error:
+        conn.rollback()
+        raise
+    conn.commit()
+    return inserted
+
+
+def solar_readings_since(conn, since, columns=("watts",)) -> list:
+    """`[(epoch_seconds, col1, ...)]` ascending for solar readings at or after `since`."""
+    unknown = set(columns) - set(SOLAR_COLUMNS)
+    if unknown:
+        raise ValueError(f"unknown solar columns {unknown}")
+    rows = conn.execute(
+        f"SELECT ts, {', '.join(columns)} FROM solar_readings"
+        " WHERE ts >= ? ORDER BY ts",
+        (since.isoformat(),),
+    )
+    return [(datetime.fromisoformat(ts).timestamp(), *values) for ts, *values in rows]
 
 
 def basement_readings_since(conn, since, columns=("temp",)) -> list:

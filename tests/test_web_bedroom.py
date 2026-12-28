@@ -337,19 +337,21 @@ def test_every_room_card_in_the_markup_has_a_config_and_the_other_way_round(
 def test_the_room_cards_come_after_precipitation_with_the_bedroom_last(
     seed, client_for
 ):
-    """The two room cards sit together at the end of the grid (#156).
+    """The two room cards sit together after precipitation, followed by Power & Solar.
 
     The Great room card goes beside the Bedroom one rather than next to the
     Temp card it shares a series with: both are "a room and its head", and
-    reading them side by side is the comparison they exist for. The bedroom
-    stays last, which is where the mini split scope put it.
+    reading them side by side is the comparison they exist for. Since #179,
+    the Power & Solar card sits right after Bedroom to synthesize both heads'
+    draw against gross solar production.
     """
     seed()
     html = _grid(client_for().get("/").get_data(as_text=True))
     precipitation = html.index('data-outdoor="precipitation"')
     great_room = html.index('data-room="great-room"')
     bedroom = html.index('data-room="bedroom"')
-    assert precipitation < great_room < bedroom
-    assert html.rindex('<section class="card"') < bedroom, (
-        "the Bedroom card must be the last card in the grid"
+    power_solar = html.index('data-power="solar"')
+    assert precipitation < great_room < bedroom < power_solar
+    assert html.rindex('<section class="card"') < power_solar, (
+        "the Power & Solar card must follow the two room cards at the end of the grid"
     )

@@ -1,0 +1,24 @@
+# Dev reference copy — canonical unit is templated by the native-apps Ansible
+# role in the homelab repo (awairelement-solar.service.j2). Sibling of the
+# other pollers so a parsons-pulse or SolarEdge outage never blocks them, and
+# vice versa.
+#
+# Polls parsons-pulse's local `/api/solar/series` endpoint on LOOPBACK
+# (port 8098), so this unit only makes sense on the box parsons-pulse runs on.
+#
+# Manual install (non-Ansible boxes):
+#   ln -sf ~/sources/awairelement/systemd/awairelement-solar.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now awairelement-solar
+[Unit]
+Description=Awair Element solar production (parsons-pulse) poller
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/sources/awairelement
+ExecStart=%h/sources/awairelement/.venv/bin/python -m awair.solar_production
+EnvironmentFile=-%h/.config/awairelement/environment
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

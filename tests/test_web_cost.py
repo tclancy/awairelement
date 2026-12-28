@@ -101,7 +101,7 @@ def test_the_bedroom_card_is_billed_its_heads_metered_energy(seed, client):
     cost = _bedroom_cost(client)
     assert cost["windows"] == 2
     assert cost["kwh"] == pytest.approx(0.1)
-    assert cost["cost_usd"] == pytest.approx(0.01)
+    assert cost["cost_usd"] == pytest.approx(0.03)
 
 
 def test_the_great_room_card_is_billed_the_dining_heads_metered_energy(seed, client):
@@ -116,7 +116,7 @@ def test_the_great_room_card_is_billed_the_dining_heads_metered_energy(seed, cli
     cost = _great_room_cost(client)
     assert cost["windows"] == 20
     assert cost["kwh"] == pytest.approx(1.0)
-    assert cost["cost_usd"] == pytest.approx(0.14)
+    assert cost["cost_usd"] == pytest.approx(0.26)
 
 
 @pytest.mark.parametrize(

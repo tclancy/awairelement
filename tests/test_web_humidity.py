@@ -110,16 +110,18 @@ def get(path, query="?range=today"):
 
 
 def test_every_feed_has_a_place_on_the_dew_point_card():
-    """One line per feed, derived -- so a seventh feed cannot be forgotten.
+    """One line per moisture feed, derived -- so a new sensor cannot be forgotten.
 
-    The card is "every place that records a temperature and a humidity", and
-    every feed's table carries both columns. A feed with no entry in
-    `PLACE_SERIES` would draw nothing and say nothing.
+    The card is "every place that records a temperature and a humidity", derived
+    from `feeds.MOISTURE_FEEDS` (every feed whose table carries `temp` and
+    `humid`). Power-only feeds like `solar` are excluded by schema rather than
+    by name.
     """
-    assert {feed.name for feed in feeds.FEEDS} == set(web.PLACE_SERIES)
+    assert {feed.name for feed in feeds.MOISTURE_FEEDS} == set(web.PLACE_SERIES)
     assert [place["key"] for place in web.DEWPOINT_PLACES] == [
-        feed.name for feed in feeds.FEEDS
+        feed.name for feed in feeds.MOISTURE_FEEDS
     ]
+    assert "solar" not in web.PLACE_SERIES
 
 
 def test_every_place_colour_is_defined_in_both_palettes():
@@ -142,7 +144,7 @@ def test_every_place_colour_is_defined_in_both_palettes():
 def test_the_card_draws_one_series_per_feed(seeded):
     payload = get(seeded)
 
-    assert set(payload["dew_points"]) == {feed.name for feed in feeds.FEEDS}
+    assert set(payload["dew_points"]) == {feed.name for feed in feeds.MOISTURE_FEEDS}
     for name, trace in payload["dew_points"].items():
         assert len(trace) == len(payload["t"]), name
         assert any(value is not None for value in trace), name

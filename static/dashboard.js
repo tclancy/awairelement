@@ -591,9 +591,16 @@ const METRICS = {
   // So `minDigits` is a floor and never a ceiling: pressure keeps reading
   // `29.0` rather than `29` at its usual 1-unit increment, and gains a place
   // if an increment ever needs one.
-  function tickValues(minDigits) {
-    return (u, splits, axisIdx, foundSpace, foundIncr) =>
-      splits.map((v) => v.toFixed(Math.max(minDigits, decimalsOf(foundIncr))));
+  function tickValues(minDigits, signed) {
+    return (u, splits, axisIdx, foundSpace, foundIncr) => {
+      const places = Math.max(minDigits, decimalsOf(foundIncr));
+      return splits.map((v) => {
+        if (!signed) return v.toFixed(places);
+        if (v > 0) return "+" + v.toFixed(places);
+        if (v < 0) return "−" + Math.abs(v).toFixed(places);
+        return (0).toFixed(places);
+      });
+    };
   }
 
   // The same style plus the tick spacing, for a Y axis ONLY. The x axis keeps
@@ -922,6 +929,455 @@ const METRICS = {
     }
     card.querySelector(".now").textContent = nowText;
   }
+
+  // ---------------------------------------------------------------------
+  // Power & Solar card (Option A, #179): one shared linear ruler across
+  // Solar (+ above zero) and stacked Great room + Bedroom mini splits
+  // (− below zero). Diverging 5-min watts on Today; diverging daily kWh bars
+  // with net-balance markers and partial-coverage hatching on 7d / 30d.
+  // ---------------------------------------------------------------------
+
+  const DIVERGING_HEADROOM = 1.1;
+  const DIVERGING_EMPTY_SIDE = 0.08;
+  const HALF_DAY_SECONDS = 12 * 3600;
+
+  function divergingScaleRange(u, min, max) {
+    let hi = max != null && max > 0 ? max * DIVERGING_HEADROOM : 0;
+    let lo = min != null && min < 0 ? min * DIVERGING_HEADROOM : 0;
+    if (hi === 0 && lo === 0) return [-1, 1];
+    if (hi === 0) hi = Math.abs(lo) * DIVERGING_EMPTY_SIDE;
+    if (lo === 0) lo = -hi * DIVERGING_EMPTY_SIDE;
+    return [lo, hi];
+  }
+
+  // Crisp horizon line at y = 0 separating +Solar above from −Mini splits below.
+  function zeroLinePlugin() {
+    return {
+      hooks: {
+        draw: (u) => {
+          if (u.scales.y.min == null || u.scales.y.max == null) return;
+          if (0 < u.scales.y.min || 0 > u.scales.y.max) return;
+          const ctx = u.ctx;
+          const y = Math.round(u.valToPos(0, "y", true)) + 0.5;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+          ctx.clip();
+          ctx.strokeStyle = cssVar("--axis") || "#c3c2b7";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(u.bbox.left, y);
+          ctx.lineTo(u.bbox.left + u.bbox.width, y);
+          ctx.stroke();
+          ctx.restore();
+        },
+      },
+    };
+  }
+
+  // Fill the stacked Bedroom band between Dining's bottom (or 0 if Dining is
+  // null) and the combined bottom, respecting gaps cleanly so a missing sample
+  // never bridges across an outage.
+  function bedroomStackFillPlugin(t, diningRaw, bedroomRaw, color) {
+    return {
+      hooks: {
+        draw: (u) => {
+          const ctx = u.ctx;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+          ctx.clip();
+          ctx.fillStyle = hexToRgba(color, 0.28);
+          let i = 0;
+          while (i < t.length) {
+            while (i < t.length && bedroomRaw[i] == null) i++;
+            const start = i;
+            while (i < t.length && bedroomRaw[i] != null) i++;
+            const end = i - 1;
+            if (end > start) {
+              ctx.beginPath();
+              for (let j = start; j <= end; j++) {
+                const x = u.valToPos(t[j], "x", true);
+                const topVal = -(diningRaw[j] || 0);
+                const y = u.valToPos(topVal, "y", true);
+                if (j === start) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              for (let j = end; j >= start; j--) {
+                const x = u.valToPos(t[j], "x", true);
+                const botVal = -((diningRaw[j] || 0) + bedroomRaw[j]);
+                ctx.lineTo(x, u.valToPos(botVal, "y", true));
+              }
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        },
+      },
+    };
+  }
+
+  function drawPartialHatch(ctx, left, top, width, height, strokeColor) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.clip();
+    ctx.strokeStyle = hexToRgba(strokeColor, 0.55);
+    ctx.lineWidth = 1;
+    const step = 6;
+    for (let offset = -height; offset < width + height; offset += step) {
+      ctx.beginPath();
+      ctx.moveTo(left + offset, top + height);
+      ctx.lineTo(left + offset + height, top);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Diverging daily kWh columns for 7d and 30d: +Solar above zero (hatched
+  // when coverage is partial), −Dining and −Bedroom stacked below zero, and a
+  // net-balance marker dot where both sides exist.
+  function divergingBarsPlugin(payload, colors) {
+    return {
+      hooks: {
+        draw: (u) => {
+          const t = payload.t;
+          if (!t || !t.length) return;
+          const ctx = u.ctx;
+          let stepPx = u.bbox.width * 0.4;
+          if (t.length >= 2) {
+            stepPx = Math.abs(
+              u.valToPos(t[1], "x", true) - u.valToPos(t[0], "x", true)
+            );
+          }
+          const barW = Math.max(4, Math.min(28, stepPx * 0.72));
+          const halfW = barW / 2;
+          const y0 = u.valToPos(0, "y", true);
+          const ink = cssVar("--ink-1") || "#0b0b0b";
+          const surface = cssVar("--surface-1") || "#fcfcfb";
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+          ctx.clip();
+
+          for (let i = 0; i < t.length; i++) {
+            const x = u.valToPos(t[i], "x", true);
+            const left = x - halfW;
+            const sVal = payload.solar_kwh[i];
+            if (sVal != null) {
+              const yTop = u.valToPos(sVal, "y", true);
+              const h = Math.max(1, y0 - yTop);
+              const isPartial = Boolean(payload.solar_partial && payload.solar_partial[i]);
+              ctx.fillStyle = hexToRgba(colors.solar, isPartial ? 0.16 : 0.45);
+              ctx.fillRect(left, yTop, barW, h);
+              if (isPartial) {
+                drawPartialHatch(ctx, left, yTop, barW, h, colors.solar);
+              }
+              ctx.save();
+              ctx.strokeStyle = colors.solar;
+              ctx.lineWidth = 1;
+              if (isPartial) ctx.setLineDash([3, 2]);
+              ctx.strokeRect(left + 0.5, yTop + 0.5, Math.max(0, barW - 1), Math.max(0, h - 1));
+              ctx.restore();
+            }
+
+            const dVal = payload.dining_kwh[i];
+            let belowBase = 0;
+            if (dVal != null) {
+              const yBot = u.valToPos(-dVal, "y", true);
+              const h = Math.max(1, yBot - y0);
+              ctx.fillStyle = hexToRgba(colors.dining, 0.55);
+              ctx.fillRect(left, y0, barW, h);
+              ctx.strokeStyle = colors.dining;
+              ctx.lineWidth = 1;
+              ctx.strokeRect(left + 0.5, y0 + 0.5, Math.max(0, barW - 1), Math.max(0, h - 1));
+              belowBase = dVal;
+            }
+
+            const bVal = payload.bedroom_kwh[i];
+            if (bVal != null) {
+              const yStart = u.valToPos(-belowBase, "y", true);
+              const yEnd = u.valToPos(-(belowBase + bVal), "y", true);
+              const h = Math.max(1, yEnd - yStart);
+              ctx.fillStyle = hexToRgba(colors.bedroom, 0.55);
+              ctx.fillRect(left, yStart, barW, h);
+              ctx.strokeStyle = colors.bedroom;
+              ctx.lineWidth = 1;
+              ctx.strokeRect(left + 0.5, yStart + 0.5, Math.max(0, barW - 1), Math.max(0, h - 1));
+            }
+
+            const net = payload.net_kwh[i];
+            if (net != null) {
+              const yNet = u.valToPos(net, "y", true);
+              ctx.beginPath();
+              ctx.arc(x, yNet, 3.5, 0, Math.PI * 2);
+              ctx.fillStyle = ink;
+              ctx.fill();
+              ctx.lineWidth = 1.5;
+              ctx.strokeStyle = surface;
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        },
+      },
+    };
+  }
+
+  function powerHeaderNow(payload) {
+    const s = payload.summary;
+    if (payload.mode === "watts") {
+      const solarNow = latestOf(payload.solar_w);
+      const dNow = latestOf(payload.dining_w);
+      const bNow = latestOf(payload.bedroom_w);
+      const hasHvac = dNow != null || bNow != null;
+      const parts = [];
+      if (solarNow != null) parts.push("Solar " + fmt(solarNow, 0) + " W");
+      if (hasHvac) parts.push("HVAC " + fmt((dNow || 0) + (bNow || 0), 0) + " W");
+      return parts.length ? parts.join(" · ") : "–";
+    }
+    if (s.solar_kwh != null && s.minisplit_kwh != null) {
+      const net = s.solar_kwh - s.minisplit_kwh;
+      const sign = net > 0 ? "+" : net < 0 ? "−" : "";
+      return "Net " + sign + fmt(Math.abs(net), 1) + " kWh";
+    }
+    if (s.minisplit_kwh != null) return fmt(s.minisplit_kwh, 1) + " kWh HVAC";
+    if (s.solar_kwh != null) return fmt(s.solar_kwh, 1) + " kWh solar";
+    return "–";
+  }
+
+  function powerPhysicalNote(summary, label) {
+    const hasMs = summary.minisplit_windows > 0 && summary.minisplit_kwh != null;
+    const hasSolar = summary.solar_samples > 0 && summary.solar_kwh != null;
+    if (!hasMs && !hasSolar) {
+      return label + ": no metered mini split or solar readings yet";
+    }
+    const parts = [];
+    if (hasMs) {
+      const split = [];
+      if (summary.dining_kwh != null) {
+        split.push("Great room " + fmt(summary.dining_kwh, 1));
+      }
+      if (summary.bedroom_kwh != null) {
+        split.push("Bedroom " + fmt(summary.bedroom_kwh, 1));
+      }
+      parts.push(
+        "Mini splits " + fmt(summary.minisplit_kwh, 1) + " kWh" +
+        (split.length ? " (" + split.join(" · ") + ")" : "")
+      );
+    } else {
+      parts.push("Mini splits: no metered draw");
+    }
+    if (hasSolar) {
+      let solarText = "Solar " + fmt(summary.solar_kwh, 1) + " kWh";
+      if (summary.offset_pct != null) {
+        solarText += " (up to " + fmt(summary.offset_pct, 0) + "% offset)";
+      }
+      if (summary.solar_partial_days > 0 || summary.solar_missing_days > 0) {
+        solarText += " · partial solar";
+      }
+      parts.push(solarText);
+    } else {
+      parts.push("Solar: no readings yet");
+    }
+    return label + ": " + parts.join(" · ");
+  }
+
+  function powerDollarNote(summary) {
+    const hasMs = summary.minisplit_windows > 0 && summary.gross_cost_usd != null;
+    const hasSolar = summary.solar_samples > 0 && summary.solar_credit_low_usd != null;
+    const rate = "$" + fmt(summary.rate_usd_per_kwh, 4) + "/kWh";
+    const split =
+      "$" + fmt(summary.supply_usd_per_kwh, 4) + " supply + $" +
+      fmt(summary.delivery_usd_per_kwh, 4) + " delivery";
+    if (hasMs && hasSolar) {
+      return (
+        "Gross ≈ $" + fmt(summary.gross_cost_usd, 2) + " at " + rate +
+        " all-in · Solar credit ≈ $" + fmt(summary.solar_credit_low_usd, 2) +
+        "–$" + fmt(summary.solar_credit_high_usd, 2) + " (winter net-import)"
+      );
+    }
+    if (hasMs) {
+      return "Gross ≈ $" + fmt(summary.gross_cost_usd, 2) + " at " + rate + " all-in (" + split + ")";
+    }
+    if (hasSolar) {
+      return (
+        "Solar credit ≈ $" + fmt(summary.solar_credit_low_usd, 2) +
+        "–$" + fmt(summary.solar_credit_high_usd, 2) +
+        " (winter net-import at $" + fmt(summary.solar_credit_low_rate, 4) +
+        "–$" + fmt(summary.solar_credit_high_rate, 4) + "/kWh)"
+      );
+    }
+    return "Rate R all-in marginal: " + rate + " (" + split + ")";
+  }
+
+  function buildPowerWattsSpec(payload, colors) {
+    const diningNeg = payload.dining_w.map((v) => (v == null ? null : -v));
+    const bedroomStacked = payload.bedroom_w.map((v, i) =>
+      v == null ? null : -((payload.dining_w[i] || 0) + v)
+    );
+    const data = [payload.t, payload.solar_w, diningNeg, bedroomStacked];
+    const seriesConfig = [
+      { value: "{M}/{D} {h}:{mm}{aa}" },
+      {
+        label: "Solar",
+        stroke: colors.solar,
+        fill: hexToRgba(colors.solar, 0.22),
+        fillTo: () => 0,
+        width: 2,
+        value: (u, v) => (v == null ? "–" : fmt(v, 0) + " W"),
+        points: { show: false },
+        spanGaps: false,
+      },
+      {
+        label: "Great room",
+        stroke: colors.dining,
+        fill: hexToRgba(colors.dining, 0.25),
+        fillTo: () => 0,
+        width: 1.5,
+        value: (u, v, si, idx) => {
+          const raw = idx == null ? null : payload.dining_w[idx];
+          return raw == null ? "–" : fmt(raw, 0) + " W";
+        },
+        points: { show: false },
+        spanGaps: false,
+      },
+      {
+        label: "Bedroom",
+        stroke: colors.bedroom,
+        width: 1.5,
+        value: (u, v, si, idx) => {
+          const raw = idx == null ? null : payload.bedroom_w[idx];
+          return raw == null ? "–" : fmt(raw, 0) + " W";
+        },
+        points: { show: false },
+        spanGaps: false,
+      },
+    ];
+    const scales = {
+      x: { time: true },
+      y: { range: divergingScaleRange },
+    };
+    const plugins = [
+      bedroomStackFillPlugin(payload.t, payload.dining_w, payload.bedroom_w, colors.bedroom),
+      zeroLinePlugin(),
+      sunMoonMarkersPlugin(),
+    ];
+    return { data, seriesConfig, scales, plugins, unitLabel: "W" };
+  }
+
+  function buildPowerDailySpec(payload, colors) {
+    const diningNeg = payload.dining_kwh.map((v) => (v == null ? null : -v));
+    const bedroomStacked = payload.bedroom_kwh.map((v, i) =>
+      v == null ? null : -((payload.dining_kwh[i] || 0) + v)
+    );
+    const data = [payload.t, payload.solar_kwh, diningNeg, bedroomStacked, payload.net_kwh];
+    const noPath = () => null;
+    const seriesConfig = [
+      { value: "{M}/{D}" },
+      {
+        label: "Solar",
+        stroke: colors.solar,
+        paths: noPath,
+        points: { show: false },
+        value: (u, v, si, idx) => {
+          if (v == null) return "–";
+          const partial =
+            idx != null && payload.solar_partial && payload.solar_partial[idx];
+          return fmt(v, 1) + " kWh" + (partial ? " (partial)" : "");
+        },
+      },
+      {
+        label: "Great room",
+        stroke: colors.dining,
+        paths: noPath,
+        points: { show: false },
+        value: (u, v, si, idx) => {
+          const raw = idx == null ? null : payload.dining_kwh[idx];
+          return raw == null ? "–" : fmt(raw, 1) + " kWh";
+        },
+      },
+      {
+        label: "Bedroom",
+        stroke: colors.bedroom,
+        paths: noPath,
+        points: { show: false },
+        value: (u, v, si, idx) => {
+          const raw = idx == null ? null : payload.bedroom_kwh[idx];
+          return raw == null ? "–" : fmt(raw, 1) + " kWh";
+        },
+      },
+      {
+        label: "Net",
+        stroke: cssVar("--ink-1") || "#0b0b0b",
+        paths: noPath,
+        points: { show: false },
+        value: (u, v) => {
+          if (v == null) return "–";
+          const sign = v > 0 ? "+" : v < 0 ? "−" : "";
+          return sign + fmt(Math.abs(v), 1) + " kWh";
+        },
+      },
+    ];
+    const t = payload.t;
+    const xRange =
+      t && t.length
+        ? [t[0] - HALF_DAY_SECONDS, t[t.length - 1] + HALF_DAY_SECONDS]
+        : [0, 1];
+    const scales = {
+      x: { time: true, range: xRange },
+      y: { range: divergingScaleRange },
+    };
+    const plugins = [divergingBarsPlugin(payload, colors), zeroLinePlugin()];
+    return { data, seriesConfig, scales, plugins, unitLabel: "kWh/day" };
+  }
+
+  function makePowerPlot(card, payload) {
+    const plotEl = card.querySelector(".plot");
+    plotEl.innerHTML = "";
+    const colors = {
+      solar: cssVar("--series-solar"),
+      dining: cssVar("--series-dining-head"),
+      bedroom: cssVar("--series-bedroom-head"),
+    };
+    const spec =
+      payload.mode === "watts"
+        ? buildPowerWattsSpec(payload, colors)
+        : buildPowerDailySpec(payload, colors);
+    const axes = [
+      axisStyle(),
+      { ...yAxisStyle(), size: 54, values: tickValues(0, true) },
+    ];
+    const plot = new uPlot(
+      {
+        width: plotEl.clientWidth || 320,
+        height: 165,
+        cursor: { sync: { key: sync.key }, points: { size: 7 } },
+        legend: { live: true },
+        scales: spec.scales,
+        series: spec.seriesConfig,
+        axes,
+        plugins: [...spec.plugins, touchCursorPlugin()],
+      },
+      spec.data,
+      plotEl
+    );
+    state.plots.push(plot);
+    card.querySelector(".name").textContent = "Power & Solar";
+    card.querySelector(".unit").textContent = spec.unitLabel;
+    card.querySelector(".dot").style.background = colors.solar;
+    card.querySelector(".now").textContent = powerHeaderNow(payload);
+    card.querySelector(".power-physical").textContent = powerPhysicalNote(
+      payload.summary,
+      rangeLabel()
+    );
+    card.querySelector(".power-dollars").textContent = powerDollarNote(
+      payload.summary
+    );
+  }
+
 
   // ---------------------------------------------------------------------
   // The humidity view (#161): the main zone against its target, and one dew
@@ -1262,7 +1718,7 @@ const METRICS = {
     return (
       label + ": ≈ $" + fmt(energy.cost_usd, 2) + " to run · " +
       fmt(energy.kwh, 2) + " kWh at $" + fmt(energy.rate_usd_per_kwh, 4) +
-      "/kWh"
+      "/kWh all-in"
     );
   }
 
@@ -1362,8 +1818,9 @@ const METRICS = {
     );
   }
 
+
   async function load() {
-    const [seriesRes, eventsRes, outdoorRes, bedroomRes, humidityRes] =
+    const [seriesRes, eventsRes, outdoorRes, bedroomRes, humidityRes, powerRes] =
       await Promise.all([
         fetch(`/api/series?range=${state.range}`),
         fetch(`/api/events?range=${state.range}`),
@@ -1373,12 +1830,15 @@ const METRICS = {
         // keeps its 7-day "hours below target" read off the page's critical
         // path -- see `web._hours_below_target`.
         fetch(`/api/humidity?range=${state.range}`),
+        // #179. Combined mini split draw vs gross solar production (Option A).
+        fetch(`/api/power?range=${state.range}`),
       ]);
     const seriesPayload = await seriesRes.json();
     state.events = (await eventsRes.json()).events;
     const outdoorPayload = await outdoorRes.json();
     const bedroomPayload = await bedroomRes.json();
     const humidityPayload = await humidityRes.json();
+    const powerPayload = await powerRes.json();
     state.dailyEvents = outdoorPayload.daily_events || [];
 
     state.plots.forEach((p) => p.destroy());
@@ -1417,6 +1877,9 @@ const METRICS = {
     for (const card of document.querySelectorAll(".card[data-room]")) {
       const config = ROOM_CARDS[card.dataset.room];
       if (config) makeRoomPlot(card, config, roomPayloads[card.dataset.room]);
+    }
+    for (const card of document.querySelectorAll(".card[data-power]")) {
+      makePowerPlot(card, powerPayload);
     }
     // The humidity view's two cards (#161). Each queried separately rather
     // than looped together: they are two different charts off one payload,

@@ -48,6 +48,7 @@ POLL_SECONDS_ENV = {
     "minisplit-dining": "AWAIR_MINISPLIT_POLL_SECONDS",
     "minisplit-bedroom": "AWAIR_MINISPLIT_POLL_SECONDS",
     "humidifier": "AWAIR_HUMIDIFIER_POLL_SECONDS",
+    "solar": "AWAIR_SOLAR_POLL_SECONDS",
 }
 
 #: The cadence each feed is probed with in the derivation test below, and the
@@ -117,6 +118,12 @@ def _record(conn, feed, received_at):
         conn.execute(
             "INSERT INTO humidifier_readings (ts, received_at, humid) VALUES (?, ?, ?)",
             (stamp, stamp, 38.0),
+        )
+    elif feed.table == "solar_readings":
+        conn.execute(
+            "INSERT INTO solar_readings (ts, received_at, watts, status)"
+            " VALUES (?, ?, ?, ?)",
+            (stamp, stamp, 1850.0, "ok"),
         )
     else:
         raise AssertionError(
@@ -243,14 +250,14 @@ def test_an_empty_database_names_every_feed(tmp_path):
 
 @pytest.mark.parametrize("feed", OPTIONAL_FEEDS, ids=OPTIONAL_IDS)
 def test_an_optional_feed_with_no_rows_is_not_configured_not_stale(feed, tmp_path):
-    """The humidifier on a box with no VeSync account must not fail a deploy.
+    """An optional feed with no rows must not fail a deploy.
 
-    This is the half of #161 that `/health` exists to get right, and the
-    parametrized sibling above is its control: for every other feed an empty
-    table is a 503, and the difference is `Feed.optional` rather than a name
-    written into the route.
+    This is the half of #161 (and #179) that `/health` exists to get right, and
+    the parametrized sibling above is its control: for every required feed an
+    empty table is a 503, and the difference is `Feed.optional` rather than a
+    name written into the route.
     """
-    ages = {other: timedelta(seconds=1) for other in REQUIRED_FEEDS}
+    ages = {other: timedelta(seconds=1) for other in feeds.FEEDS if other is not feed}
 
     status, payload = _get(_database(tmp_path, ages))
 
@@ -272,7 +279,7 @@ def test_an_optional_feed_that_has_recorded_and_stopped_is_stale(feed, tmp_path)
     recording. Rows on disk are what tell them apart, which is why this test
     differs from that one by a single row.
     """
-    ages = {other: timedelta(seconds=1) for other in REQUIRED_FEEDS}
+    ages = {other: timedelta(seconds=1) for other in feeds.FEEDS if other is not feed}
     ages[feed] = timedelta(seconds=feed.stale_after_seconds() + 1)
 
     status, payload = _get(_database(tmp_path, ages))
