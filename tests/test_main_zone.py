@@ -99,14 +99,23 @@ def test_the_zone_follows_its_environment_variable(monkeypatch):
 
 
 def test_every_feed_is_a_legal_zone(monkeypatch):
-    """The variable names a FEED, so every feed has to be nameable.
+    """Every moisture-recording feed is nameable as the main zone.
 
-    Which also pins the vocabulary: `/health` publishes these names, so "which
-    sensor is the great room" is answered in the same words on both surfaces.
+    Derived from `feeds.MOISTURE_FEEDS` (tables carrying `temp` and `humid`)
+    so power-only feeds like `solar` cannot be selected as a humidity sensor.
     """
-    for feed in feeds.FEEDS:
+    for feed in feeds.MOISTURE_FEEDS:
         monkeypatch.setenv(main_zone.FEED_ENV, feed.name)
         assert main_zone.feed() is feed
+
+
+def test_a_power_only_feed_is_refused_as_a_humidity_zone(monkeypatch, caplog):
+    monkeypatch.setenv(main_zone.FEED_ENV, "solar")
+
+    with caplog.at_level(logging.WARNING, logger="awair.main_zone"):
+        assert main_zone.feed().name == main_zone.DEFAULT_FEED
+
+    assert "solar" in caplog.text
 
 
 def test_an_unknown_zone_falls_back_and_lists_the_real_ones(monkeypatch, caplog):

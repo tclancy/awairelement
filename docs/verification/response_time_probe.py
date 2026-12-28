@@ -76,6 +76,8 @@ RANGED = (
     # zone's hours below target over a FIXED seven days, so its cost does not
     # fall when the reader presses "Today" the way every other row's does.
     ("api/humidity", "/api/humidity"),
+    # #179. Combined mini split draw vs gross solar production (Option A).
+    ("api/power", "/api/power"),
 )
 # Endpoints the page polls without a range.
 UNRANGED = (
@@ -143,6 +145,7 @@ def rows_in(db_path):
             "outdoor_readings",
             "minisplit_readings",
             "basement_readings",
+            "solar_readings",
             "alert_events",
         ):
             try:

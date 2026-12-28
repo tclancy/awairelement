@@ -28,7 +28,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from awair import basement, db, humidifier, minisplit, outdoor, poller
+from awair import (
+    basement,
+    db,
+    humidifier,
+    minisplit,
+    outdoor,
+    poller,
+    solar_production,
+)
 
 #: How many polls a feed may miss in a row before `/health` calls it stale.
 #:
@@ -126,11 +134,10 @@ FEEDS = (
         )
         for head, _ in minisplit.zones({})
     ),
-    # The VeSync humidifier (#161), and the one OPTIONAL feed here. Every
-    # other poller talks to something on the LAN and needs no secret, so
-    # "this feed has no rows" can only mean it stopped; this one needs an
-    # account login, and a box without one must not fail its own deploy
-    # check. See `verdict`.
+    # The VeSync humidifier (#161), and an OPTIONAL feed here. Every
+    # other local sensor poller needs no upstream setup, so "this feed has no
+    # rows" can only mean it stopped; this one needs an account login, and a
+    # box without one must not fail its own deploy check. See `verdict`.
     Feed(
         "humidifier",
         "Great room humidifier",
@@ -139,6 +146,28 @@ FEEDS = (
         humidifier.poll_seconds,
         optional=True,
     ),
+    # SolarEdge gross array production via parsons-pulse (#179). Optional for
+    # the same deploy-safety reason as the humidifier: a box without
+    # `parsons-pulse`'s `/api/solar/series` endpoint or without
+    # `awairelement-solar.service` installed has an empty table and reports
+    # `not_configured` rather than failing `/health`; once a single row has
+    # been recorded, staleness is enforced identically to every other feed.
+    Feed(
+        "solar",
+        "Solar production",
+        "solar_readings",
+        None,
+        solar_production.poll_seconds,
+        optional=True,
+    ),
+)
+
+#: Feeds whose table carries both temperature and humidity — the ones that can
+#: compute a dew point or serve as the main zone humidity sensor (#161, #179).
+#: Derived from `db.FEED_COLUMNS` rather than maintained as a second list, so a
+#: power-only feed like `solar` is excluded by schema rather than by name.
+MOISTURE_FEEDS = tuple(
+    feed for feed in FEEDS if {"temp", "humid"} <= set(db.FEED_COLUMNS[feed.table])
 )
 
 #: The three answers `/health` gives about one feed.

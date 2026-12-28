@@ -156,6 +156,17 @@
      was the obvious reuse and fails here outright -- 11.0 light / 18.4 dark
      against the Awair orange it would sit beside. */
   --series-humidity-target: #52514e;
+  /* Solar production on the Power & Solar card (#179). Warm goldenrod chosen
+     via the same CIELAB dE76 trichromat + Vienot 1999 deuteranopia sweep used
+     for the heads and humidifier above, measured against every neighbour it
+     shares the card or dashboard warning semantics with: `--series-dining-head`
+     (72.3 normal / 50.5 deuteranopic light; 79.5 / 66.8 dark),
+     `--series-bedroom-head` (137.6 / 148.5 light; 148.2 / 156.0 dark), and
+     `--event-relative` (34.2 / 21.0 light; 47.8 / 33.6 dark), with WCAG 3:1+
+     graphical contrast against `--surface-1` (3.28:1 light, 10.04:1 dark).
+     Same warm gold hue family (~42-44 deg) in both palettes so solar reads as
+     solar across themes. */
+  --series-solar: #b8820a;
   --event-ceiling: #d03b3b; --event-relative: #ec835a; --event-device: #898781;
 }
 @media (prefers-color-scheme: dark) {
@@ -173,6 +184,7 @@
     --series-bedroom-setpoint: #c3c2b7; --series-bedroom-target: #e6a23c;
     --series-humidifier: #819952;
     --series-humidity-target: #c3c2b7;
+    --series-solar: #f0be2e;
   }
 }
 * { box-sizing: border-box; }
@@ -391,6 +403,14 @@ main {
   margin: 4px 0 6px; font-size: 12px; color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
+/* Power & Solar card (#179): five legend entries on 7d/30d (Date, Solar,
+   Great room, Bedroom, Net) -- the Bedroom card's count, so three rows.
+   Two-line phone-first footer sits under the chart with tight line spacing so
+   physical truth (kWh + offset) and Eversource Rate R dollar framing read as
+   one compact caption block. */
+.card[data-power] .u-legend { --legend-rows: 3; }
+.card[data-power] .cost { margin: 4px 0 2px; line-height: 1.4; }
+.card[data-power] .cost + .cost { margin: 0 0 6px; }
 /* The Bedroom card has five legend entries (time, Head, Setpoint, Target,
    Draw) -- the same count as the precipitation card, so the same three rows.
    Keyed to that card by name rather than to `[data-room]`, because the Great
@@ -502,6 +522,17 @@ main {
     <h2><span class="dot"></span><span class="name"></span> <span class="unit"></span><span class="now"></span></h2>
     <div class="plot"></div>
     <p class="cost"></p>
+  </section>
+  {# Combined mini split draw vs gross solar production (Option A, #179).
+     Shares one linear ruler across Solar (+), Great room (-), and Bedroom (-):
+     diverging 5-minute watts on Today, diverging daily kWh bars on 7d/30d.
+     Two-line phone-first footer: physical kWh truth first, Eversource NH
+     Rate R dollar framing second. #}
+  <section class="card" data-power="solar">
+    <h2><span class="dot"></span><span class="name"></span> <span class="unit"></span><span class="now"></span></h2>
+    <div class="plot"></div>
+    <p class="cost power-physical"></p>
+    <p class="cost power-dollars"></p>
   </section>
 </main>
 <section id="events">

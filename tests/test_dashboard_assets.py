@@ -618,9 +618,15 @@ def test_the_range_peak_is_rendered_on_the_metric_cards_and_only_there(js_code):
       the question is already on the card: hours below target over the last
       seven days, in its own sentence under the header.
 
-    A fifth chart factory moves `plots` and fails here whichever way it goes,
+    A sixth chart factory moves `plots` and fails here whichever way it goes,
     which is the point: the next card has to decide, rather than inherit
     either answer by omission.
+
+    The fifth factory is **Power & Solar** (`makePowerPlot`, #179), which also
+    reports no range peak: it balances three series around a zero horizon
+    (Solar `+`, Great room `−`, Bedroom `−`) and puts the physical kWh totals
+    and Rate R dollars in a dedicated two-line footer instead of a single
+    spike peak.
 
     Reads `js_code`, not `js`, and that is the difference between a guard and
     a decoration: commenting out the one `peakSuffix` call leaves its text in
@@ -629,8 +635,8 @@ def test_the_range_peak_is_rendered_on_the_metric_cards_and_only_there(js_code):
     """
     plots = len(re.findall(r"\bnew uPlot\(", js_code))
     renders = len(re.findall(r"(?<!function )\bpeakSuffix\(", js_code))
-    assert plots == 4, (
-        f"{plots} chart factories, expected 4 — does the new one report a "
+    assert plots == 5, (
+        f"{plots} chart factories, expected 5 — does the new one report a "
         "range peak in its card header (#116)?"
     )
     assert renders == 1, (

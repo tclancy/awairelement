@@ -29,8 +29,10 @@ def _windows(*pairs):
 
 
 def test_the_rate_is_the_one_tom_is_billed():
-    """#170 names it, and the cards print it: 14.01 cents a kilowatt-hour."""
-    assert energy.RATE_USD_PER_KWH == 0.1401
+    """#179: Dec 2, 2026 Eversource NH Rate R + ENH Power all-in marginal rate."""
+    assert energy.SUPPLY_USD_PER_KWH == 0.1086
+    assert energy.DELIVERY_USD_PER_KWH == pytest.approx(0.1175)
+    assert energy.RATE_USD_PER_KWH == 0.2261
 
 
 def test_the_cost_is_the_published_energy_at_the_published_rate():
@@ -38,10 +40,32 @@ def test_the_cost_is_the_published_energy_at_the_published_rate():
     block = energy.payload(_windows(("a", "b", 10_000.0)))
     assert block["kwh"] == 10.0
     assert block["windows"] == 1
-    assert block["cost_usd"] == pytest.approx(1.40)
+    assert block["cost_usd"] == pytest.approx(2.26)
     assert block["kwh"] * block["rate_usd_per_kwh"] == pytest.approx(
         block["cost_usd"], abs=0.005
     )
+    assert block["supply_usd_per_kwh"] == energy.SUPPLY_USD_PER_KWH
+    assert block["delivery_usd_per_kwh"] == energy.DELIVERY_USD_PER_KWH
+
+
+def test_solar_wh_integrates_valid_quarter_hour_samples_and_ignores_null_or_negative():
+    samples = [
+        (0.0, 2000.0),  # 500 Wh
+        (900.0, None),  # missing -> ignored
+        (1800.0, -50.0),  # garbage -> ignored
+        (2700.0, 0.0),  # night -> valid zero
+        (3600.0, 1000.0),  # 250 Wh
+    ]
+    wh, count = energy.solar_wh(samples, 900)
+    assert wh == pytest.approx(750.0)
+    assert count == 3
+
+
+def test_solar_credit_range_brackets_winter_net_import_and_self_consumption():
+    low, high = energy.solar_credit_range_usd(10_000.0)
+    assert low == pytest.approx(2.21)
+    assert high == pytest.approx(2.26)
+    assert low < high
 
 
 def test_one_window_reported_four_times_is_billed_once():

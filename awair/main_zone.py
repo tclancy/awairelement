@@ -139,23 +139,25 @@ def target_for(outdoor_temp_c) -> float:
 def feed():
     """The `feeds.Feed` that speaks for the main zone, per `AWAIR_MAIN_ZONE_FEED`.
 
-    An unknown name logs one line and falls back to the default rather than
-    raising, for `_float_env`'s reason -- this is read by a dashboard endpoint
-    -- and the line names the feeds that exist, because the fix is to pick one
-    of them.
+    Searches `feeds.MOISTURE_FEEDS` (every feed whose table records temperature
+    and humidity) rather than all of `feeds.FEEDS` so a power-only feed like
+    `solar` cannot be selected as the humidity zone. An unknown name logs one
+    line and falls back to the default rather than raising, for `_float_env`'s
+    reason -- this is read by a dashboard endpoint -- and the line names the
+    moisture feeds that exist, because the fix is to pick one of them.
     """
     wanted = os.environ.get(FEED_ENV) or DEFAULT_FEED
-    for candidate in feeds.FEEDS:
+    for candidate in feeds.MOISTURE_FEEDS:
         if candidate.name == wanted:
             return candidate
     log.warning(
         "%s=%r is not a feed (have: %s) -- using %s",
         FEED_ENV,
         wanted,
-        [f.name for f in feeds.FEEDS],
+        [f.name for f in feeds.MOISTURE_FEEDS],
         DEFAULT_FEED,
     )
-    return next(f for f in feeds.FEEDS if f.name == DEFAULT_FEED)
+    return next(f for f in feeds.MOISTURE_FEEDS if f.name == DEFAULT_FEED)
 
 
 def humidity_rows(conn, one_feed, since):

@@ -47,18 +47,47 @@ rather than a gap.
 
 Under each of those two charts is one line of **rough cost**: the energy that head
 metered over the range on screen, and what that energy comes to at the electricity
-rate. Read it as a floor on one appliance rather than as a bill. The rate is the supply
-rate only — no delivery charge, no taxes, no fees — so the real cost of the same
-kilowatt-hours is higher; the total counts only the report windows the head both
-reported energy for and dated, which is the same set the Draw line above is drawn from,
-so a break in that line is energy missing from the figure too; and nothing is pro-rated
-at the edges, so a window straddling the left edge of the range is counted whole or not
-at all. The line names the rate it used and the period it covers — so if the rate on
-it is not the one on your bill, the cost beside it is being quoted at a price nobody
-is being billed any more, and the number to fix is `RATE_USD_PER_KWH` in
-`awair/energy.py`. A head that reported no datable energy over the range says so
-instead of showing a zero, because no draw to cost and a cost of nothing are different
-answers.
+rate. Read it as the marginal grid cost of one appliance rather than as a whole-house
+bill. The rate is Eversource NH **Rate R all-in marginal** (`RATE_USD_PER_KWH` in
+`awair/energy.py`: Supply + Distribution + Transmission + Non-Bypassable delivery
+riders, excluding the unavoidable fixed monthly Customer Charge); the total counts
+only the report windows the head both reported energy for and dated, which is the same
+set the Draw line above is drawn from, so a break in that line is energy missing from
+the figure too; and nothing is pro-rated at the edges, so a window straddling the left
+edge of the range is counted whole or not at all. The line names the all-in rate it
+used and the period it covers — so if the rate on it is not the one on your bill, the
+cost beside it is being quoted at a price nobody is being billed any more, and the
+constants to update live in `awair/energy.py`. A head that reported no datable energy
+over the range says so instead of showing a zero, because no draw to cost and a cost
+of nothing are different answers.
+
+## Power & Solar
+
+**Power & Solar** puts every electrical series on **one shared linear axis** around a
+crisp zero horizon: gross solar production sits **above zero (`+`)** in warm gold, and
+combined mini split draw is **stacked below zero (`−`)** — Great room (dining head)
+closest to zero, Bedroom stacked beneath it, in the same colours those heads carry
+across the rest of the page. Because all three share one scale, areas above and below
+zero are directly proportional to energy.
+
+- **Today** draws diverging 5-minute power curves (`+W` above, `−W` below) so you can
+  see which heating runs sit under the midday solar dome versus overnight.
+- **7 days** and **30 days** draw diverging daily energy columns (`+kWh` / `−kWh` per
+  local calendar day) with a **Net** marker (`Solar − Mini splits`) on days where both
+  sides have readings. A day whose solar telemetry covered less than 75% of its elapsed
+  quarter-hours renders with diagonal hatching and `(partial)` in the legend rather
+  than silently pretending the sun did not shine. Missing solar or mini split readings
+  are gaps (`null`), never `0`.
+
+The two-line footer states the physical energy first (mini split kWh split by head,
+gross solar kWh, and the upper-bound `up to N% offset` ratio) and the Eversource NH
+Rate R dollar framing second: **gross marginal mini split cost** at all-in Rate R
+beside **solar credit** in a winter net-import month (from same-month export → import,
+which loses only Non-Bypassable Charges, up to behind-the-meter self-consumption at
+full Rate R). Because the array has no whole-house consumption CT meter, solar offsets
+the rest of the house first — treat the offset percentage as a physical comparison of
+gross solar output against mini split draw, not a claim about which circuit received
+each electron.
 
 ## Main zone humidity
 
