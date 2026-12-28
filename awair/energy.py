@@ -34,19 +34,27 @@ the watts are the derived thing.
 """
 
 #: Eversource NH Residential Rate R volumetric components (dollars per kWh,
-#: late-2026 NHPUC benchmark figures; update from the latest Eversource bill
-#: when rates change in Feb / Aug).
-SUPPLY_USD_PER_KWH = 0.1401
-DISTRIBUTION_USD_PER_KWH = 0.0673
-TRANSMISSION_USD_PER_KWH = 0.0427
-#: System Benefits Charge (~0.618 ¢) + Stranded Cost Recovery & minor delivery
-#: riders — billed on gross grid imports under NEM 2.0 (non-bypassable).
-NON_BYPASSABLE_USD_PER_KWH = 0.0079
+#: from Tom's December 2, 2026 Eversource bill, statement 10/30/26–12/02/26,
+#: ENH Power competitive supplier). Update from the latest bill when rates
+#: change in Feb / Aug. Fixed Customer Charge ($19.81/mo) is excluded because
+#: it is unavoidable regardless of mini split runtime or solar output.
+SUPPLY_USD_PER_KWH = 0.1086
+DISTRIBUTION_USD_PER_KWH = 0.06727
+TRANSMISSION_USD_PER_KWH = 0.04265
+#: Regulatory Reconciliation Adj (+0.296 ¢) + Pole Plant Adjustment (-0.005 ¢)
+#: — net-billed delivery riders alongside Distribution and Transmission.
+DELIVERY_RIDERS_USD_PER_KWH = 0.00291
+#: System Benefits Charge (+0.618 ¢) + Stranded Cost Recovery Chrg (-0.148 ¢)
+#: — billed on gross grid imports under NEM 2.0 (non-bypassable).
+NON_BYPASSABLE_USD_PER_KWH = 0.0047
 
 #: Total volumetric delivery charge per kWh (Distribution + Transmission +
-#: Non-Bypassable riders).
+#: net-billed delivery riders + Non-Bypassable riders).
 DELIVERY_USD_PER_KWH = round(
-    DISTRIBUTION_USD_PER_KWH + TRANSMISSION_USD_PER_KWH + NON_BYPASSABLE_USD_PER_KWH,
+    DISTRIBUTION_USD_PER_KWH
+    + TRANSMISSION_USD_PER_KWH
+    + DELIVERY_RIDERS_USD_PER_KWH
+    + NON_BYPASSABLE_USD_PER_KWH,
     4,
 )
 
@@ -56,20 +64,26 @@ RATE_USD_PER_KWH = round(SUPPLY_USD_PER_KWH + DELIVERY_USD_PER_KWH, 4)
 
 #: Value of 1 kWh of solar exported and re-imported within a net-import month
 #: under Eversource NH NEM 2.0 (typical Oct–Mar heating season): Supply,
-#: Transmission, and Distribution net 1:1 monthly; only Non-Bypassable Charges
-#: are lost on gross imports. Behind-the-meter self-consumption avoids the full
-#: `RATE_USD_PER_KWH`, so `[SOLAR_WINTER_EXPORT_USD_PER_KWH, RATE_USD_PER_KWH]`
-#: brackets 1 kWh of solar value during a net-import month.
+#: Distribution, Transmission, and net-billed riders net 1:1 monthly; only
+#: Non-Bypassable Charges are lost on gross imports. Behind-the-meter
+#: self-consumption avoids the full `RATE_USD_PER_KWH`, so
+#: `[SOLAR_WINTER_EXPORT_USD_PER_KWH, RATE_USD_PER_KWH]` brackets 1 kWh of
+#: solar value during a net-import month.
 SOLAR_WINTER_EXPORT_USD_PER_KWH = round(
-    SUPPLY_USD_PER_KWH + DISTRIBUTION_USD_PER_KWH + TRANSMISSION_USD_PER_KWH,
+    SUPPLY_USD_PER_KWH
+    + DISTRIBUTION_USD_PER_KWH
+    + TRANSMISSION_USD_PER_KWH
+    + DELIVERY_RIDERS_USD_PER_KWH,
     4,
 )
 
 #: Value of 1 kWh of cross-month surplus banked from a net-export month under
-#: Eversource NH NEM 2.0 on Default Energy Service: 100% Supply + 100%
-#: Transmission + 25% Distribution + 0% Non-Bypassables.
+#: Eversource NH NEM 2.0 with a competitive supplier (ENH Power): Eversource
+#: excludes the Default Energy Service supply credit on net exports (confirmed
+#: on the June 3, 2026 bill: $0.00 supply, -$15.46 on -255 kWh = ~$0.0606/kWh),
+#: leaving 100% Transmission + 25% Distribution + 0% Supply/Non-Bypassables.
 SOLAR_BANKED_CREDIT_USD_PER_KWH = round(
-    SUPPLY_USD_PER_KWH + TRANSMISSION_USD_PER_KWH + 0.25 * DISTRIBUTION_USD_PER_KWH,
+    TRANSMISSION_USD_PER_KWH + 0.25 * DISTRIBUTION_USD_PER_KWH,
     4,
 )
 

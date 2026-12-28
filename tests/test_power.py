@@ -178,10 +178,10 @@ def test_summary_computes_physical_ratio_and_rate_r_dollars():
     assert s["minisplit_kwh"] == pytest.approx(64.2)
     assert s["solar_kwh"] == pytest.approx(41.5)
     assert s["offset_pct"] == 65
-    assert s["gross_cost_usd"] == pytest.approx(16.56)
+    assert s["gross_cost_usd"] == pytest.approx(14.52)
     assert s["rate_usd_per_kwh"] == energy.RATE_USD_PER_KWH
-    assert s["solar_credit_low_usd"] == pytest.approx(10.38)
-    assert s["solar_credit_high_usd"] == pytest.approx(10.71)
+    assert s["solar_credit_low_usd"] == pytest.approx(9.19)
+    assert s["solar_credit_high_usd"] == pytest.approx(9.38)
 
 
 def test_summary_keeps_missing_sides_as_none_never_zero():
@@ -263,7 +263,7 @@ def test_api_power_works_cleanly_without_solar_rows(tmp_path):
     assert all(v is None for v in body["solar_kwh"])
     assert body["summary"]["solar_kwh"] is None
     assert body["summary"]["minisplit_kwh"] == pytest.approx(2.0)
-    assert body["summary"]["gross_cost_usd"] == pytest.approx(0.52)
+    assert body["summary"]["gross_cost_usd"] == pytest.approx(0.45)
 
 
 def test_api_power_daily_aligns_to_local_midnight_on_evening_views(

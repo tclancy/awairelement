@@ -29,10 +29,10 @@ def _windows(*pairs):
 
 
 def test_the_rate_is_the_one_tom_is_billed():
-    """#179: Eversource NH Rate R all-in marginal rate (supply + delivery)."""
-    assert energy.SUPPLY_USD_PER_KWH == 0.1401
-    assert energy.DELIVERY_USD_PER_KWH == pytest.approx(0.1179)
-    assert energy.RATE_USD_PER_KWH == 0.258
+    """#179: Dec 2, 2026 Eversource NH Rate R + ENH Power all-in marginal rate."""
+    assert energy.SUPPLY_USD_PER_KWH == 0.1086
+    assert energy.DELIVERY_USD_PER_KWH == pytest.approx(0.1175)
+    assert energy.RATE_USD_PER_KWH == 0.2261
 
 
 def test_the_cost_is_the_published_energy_at_the_published_rate():
@@ -40,7 +40,7 @@ def test_the_cost_is_the_published_energy_at_the_published_rate():
     block = energy.payload(_windows(("a", "b", 10_000.0)))
     assert block["kwh"] == 10.0
     assert block["windows"] == 1
-    assert block["cost_usd"] == pytest.approx(2.58)
+    assert block["cost_usd"] == pytest.approx(2.26)
     assert block["kwh"] * block["rate_usd_per_kwh"] == pytest.approx(
         block["cost_usd"], abs=0.005
     )
@@ -63,8 +63,8 @@ def test_solar_wh_integrates_valid_quarter_hour_samples_and_ignores_null_or_nega
 
 def test_solar_credit_range_brackets_winter_net_import_and_self_consumption():
     low, high = energy.solar_credit_range_usd(10_000.0)
-    assert low == pytest.approx(2.50)
-    assert high == pytest.approx(2.58)
+    assert low == pytest.approx(2.21)
+    assert high == pytest.approx(2.26)
     assert low < high
 
 
