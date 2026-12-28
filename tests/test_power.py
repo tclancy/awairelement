@@ -1,7 +1,7 @@
 """Option A Power & Solar aggregation, `/api/power`, and dashboard card (#179)."""
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -120,6 +120,52 @@ def test_daily_bars_ignores_null_negative_and_out_of_range_solar_samples():
     assert bars["solar_kwh"] == [0.0]
 
 
+def test_daily_bars_flags_truncated_evening_oldest_day_as_partial():
+    est = timezone(timedelta(hours=-5))
+    since = datetime(2026, 12, 20, 20, 0, tzinfo=est)
+    until = datetime(2026, 12, 27, 20, 0, tzinfo=est)
+    # Only evening (after-sunset) samples exist on Dec 20: 16 x 0 W.
+    evening_samples = [
+        ((since + timedelta(minutes=15 * i)).timestamp(), 0.0) for i in range(16)
+    ]
+    bars = power.daily_bars(
+        [],
+        [],
+        evening_samples,
+        since,
+        until,
+        est,
+        solar_production.SOURCE_INTERVAL_SECONDS,
+    )
+    assert bars["dates"][0] == "2026-12-20"
+    assert bars["solar_kwh"][0] == 0.0
+    assert bars["solar_partial"][0] is True
+
+
+def test_missing_solar_days_applies_min_expected_samples_floor():
+    est = timezone(timedelta(hours=-5))
+    since = datetime(2026, 12, 20, 0, 0, tzinfo=est)
+    interval = solar_production.SOURCE_INTERVAL_SECONDS
+
+    # 5 minutes after midnight on Dec 22 (< 4 expected samples): today's None
+    # is a boundary sliver, not a missing day.
+    sliver = datetime(2026, 12, 22, 0, 5, tzinfo=est)
+    assert (
+        power.missing_solar_days([12.0, 10.0, None], since, sliver, est, interval) == 0
+    )
+    assert (
+        power.missing_solar_days([12.0, None, None], since, sliver, est, interval) == 1
+    )
+
+    # Once a full hour (4 expected quarter-hours) has elapsed with no samples,
+    # today's None IS counted as a missing day.
+    one_hour = datetime(2026, 12, 22, 1, 0, tzinfo=est)
+    assert (
+        power.missing_solar_days([12.0, 10.0, None], since, one_hour, est, interval)
+        == 1
+    )
+
+
 def test_summary_computes_physical_ratio_and_rate_r_dollars():
     dining = [(("a", "b"), 48_100.0)]
     bedroom = [(("c", "d"), 16_100.0)]
@@ -218,6 +264,115 @@ def test_api_power_works_cleanly_without_solar_rows(tmp_path):
     assert body["summary"]["solar_kwh"] is None
     assert body["summary"]["minisplit_kwh"] == pytest.approx(2.0)
     assert body["summary"]["gross_cost_usd"] == pytest.approx(0.52)
+
+
+def test_api_power_daily_aligns_to_local_midnight_on_evening_views(
+    tmp_path, monkeypatch
+):
+    est = timezone(timedelta(hours=-5))
+    now_local = datetime(2026, 12, 27, 20, 0, tzinfo=est)
+    monkeypatch.setattr(
+        web, "_power_now_and_tz", lambda: (now_local.astimezone(UTC), est)
+    )
+
+    db_path = tmp_path / "power.db"
+    conn = db.connect(db_path)
+    # Seed 7 full calendar days (Dec 21..Dec 27 EST): sunny midday solar
+    # (10:00–13:45 @ 2000 W = 8.0 kWh/day) plus morning (2 kWh) and evening
+    # (1 kWh) dining runs.
+    for day in range(21, 28):
+        day_start = datetime(2026, 12, day, 0, 0, tzinfo=est)
+        slots = 80 if day == 27 else 96
+        for i in range(slots):
+            at_local = day_start + timedelta(minutes=15 * i)
+            watts = 2000.0 if 10 <= at_local.hour < 14 else 0.0
+            db.insert_solar_reading(conn, _solar_row(at_local.astimezone(UTC), watts))
+        morning = datetime(2026, 12, day, 9, 0, tzinfo=est).astimezone(UTC)
+        evening_hour = 19 if day == 27 else 21
+        evening = datetime(2026, 12, day, evening_hour, 0, tzinfo=est).astimezone(UTC)
+        db.insert_minisplit_reading(
+            conn, _ms_row(morning, head="dining", delta_wh=2000.0)
+        )
+        db.insert_minisplit_reading(
+            conn, _ms_row(evening, head="dining", delta_wh=1000.0)
+        )
+    conn.close()
+
+    client = web.create_app(str(db_path)).test_client()
+    body = client.get("/api/power?range=7d").get_json()
+    assert body["dates"] == [f"2026-12-{day}" for day in range(21, 28)]
+    # Oldest calendar day keeps all daylight solar and full-day HVAC draw.
+    assert body["solar_kwh"][0] == pytest.approx(8.0)
+    assert body["dining_kwh"][0] == pytest.approx(3.0)
+    assert body["solar_partial"] == [False] * 7
+    assert body["summary"]["solar_partial_days"] == 0
+    assert body["summary"]["solar_missing_days"] == 0
+
+    body_30d = client.get("/api/power?range=30d").get_json()
+    assert len(body_30d["dates"]) == 30
+    assert body_30d["dates"][0] == "2026-11-28"
+    assert body_30d["dates"][-1] == "2026-12-27"
+
+
+@pytest.mark.parametrize(
+    ("day", "hour", "minute"),
+    [
+        (27, 23, 50),
+        (27, 23, 59),
+        (28, 0, 0),
+        (28, 0, 5),
+        (28, 0, 14),
+        (28, 0, 45),
+    ],
+)
+def test_api_power_daily_has_no_false_partial_solar_around_midnight(
+    tmp_path, monkeypatch, day, hour, minute
+):
+    est = timezone(timedelta(hours=-5))
+    now_local = datetime(2026, 12, day, hour, minute, tzinfo=est)
+    monkeypatch.setattr(
+        web, "_power_now_and_tz", lambda: (now_local.astimezone(UTC), est)
+    )
+
+    db_path = tmp_path / "power.db"
+    conn = db.connect(db_path)
+    # Gap-free quarter-hour solar through 2026-12-27 23:45 EST; nothing yet
+    # published for Dec 28 (e.g. normal 15-minute upstream cadence lag).
+    for d in range(20, 28):
+        day_start = datetime(2026, 12, d, 0, 0, tzinfo=est)
+        for i in range(96):
+            at_local = day_start + timedelta(minutes=15 * i)
+            db.insert_solar_reading(conn, _solar_row(at_local.astimezone(UTC), 0.0))
+    conn.close()
+
+    client = web.create_app(str(db_path)).test_client()
+    body = client.get("/api/power?range=7d").get_json()
+    assert body["summary"]["solar_partial_days"] == 0
+    assert body["summary"]["solar_missing_days"] == 0
+
+
+def test_api_power_daily_flags_missing_solar_once_today_reaches_threshold(
+    tmp_path, monkeypatch
+):
+    est = timezone(timedelta(hours=-5))
+    now_local = datetime(2026, 12, 28, 1, 15, tzinfo=est)
+    monkeypatch.setattr(
+        web, "_power_now_and_tz", lambda: (now_local.astimezone(UTC), est)
+    )
+
+    db_path = tmp_path / "power.db"
+    conn = db.connect(db_path)
+    for d in range(22, 28):
+        day_start = datetime(2026, 12, d, 0, 0, tzinfo=est)
+        for i in range(96):
+            at_local = day_start + timedelta(minutes=15 * i)
+            db.insert_solar_reading(conn, _solar_row(at_local.astimezone(UTC), 0.0))
+    conn.close()
+
+    client = web.create_app(str(db_path)).test_client()
+    body = client.get("/api/power?range=7d").get_json()
+    assert body["solar_kwh"][-1] is None
+    assert body["summary"]["solar_missing_days"] == 1
 
 
 def test_solar_carry_window_derives_from_source_interval(monkeypatch):

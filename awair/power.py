@@ -75,15 +75,28 @@ def _daily_minisplit_kwh(windows, tz):
     return {day: round(wh / energy.WH_PER_KWH, 3) for day, wh in by_day.items()}
 
 
+def _day_expected_samples(day_start, day_end, until_epoch, interval_seconds):
+    """Expected solar samples elapsed in one calendar day up to `until_epoch`.
+
+    Measured from `day_start` (local midnight), never clamped to `since_epoch`:
+    every column on the `kWh/day` chart represents a full calendar day, so a
+    historical day truncated after midnight is partial rather than a complete
+    low-sun day.
+    """
+    elapsed = max(0.0, min(day_end, until_epoch) - day_start)
+    return elapsed / interval_seconds
+
+
 def _daily_solar_stats(samples, days, since_epoch, until_epoch, tz, interval_seconds):
     """Per-day `(kwh_or_none, is_partial)` for solar quarter-hour samples.
 
     Null or negative watts are skipped. A day with zero valid samples yields
     `(None, False)` — missing telemetry is `null`, not a zero-sun bar. A day
     with at least one valid sample but fewer than `PARTIAL_DAY_THRESHOLD` of
-    the samples expected for its elapsed span inside `[since, until]` yields
-    `(kwh, True)` so the chart draws a partial indicator instead of pretending
-    the sun did not shine during a poller outage.
+    the samples expected for its elapsed calendar-day span
+    (`[day_start, min(day_end, until_epoch)]`) yields `(kwh, True)` so the
+    chart draws a partial indicator instead of pretending the sun did not shine
+    during a poller outage or truncated boundary day.
     """
     buckets = {}
     for epoch, watts in samples:
@@ -101,14 +114,34 @@ def _daily_solar_stats(samples, days, since_epoch, until_epoch, tz, interval_sec
             result[date_str] = (None, False)
             continue
         wh_sum, count = buckets[date_str]
-        elapsed = max(0.0, min(day_end, until_epoch) - max(day_start, since_epoch))
-        expected = elapsed / interval_seconds
+        expected = _day_expected_samples(
+            day_start, day_end, until_epoch, interval_seconds
+        )
         partial = (
             expected >= MIN_EXPECTED_SAMPLES_FOR_PARTIAL
             and count < PARTIAL_DAY_THRESHOLD * expected
         )
         result[date_str] = (round(wh_sum / energy.WH_PER_KWH, 3), partial)
     return result
+
+
+def missing_solar_days(solar_kwh, since, until, tz, interval_seconds):
+    """Count calendar days with no solar samples where telemetry was expected.
+
+    Applies the same `MIN_EXPECTED_SAMPLES_FOR_PARTIAL` floor as
+    `_daily_solar_stats`, so a sub-hour midnight boundary sliver (for example
+    `00:00`–`00:59` local time before the first quarter-hour sample lands) does
+    not falsely mark gap-free data as partial solar.
+    """
+    days = _local_days(since, until, tz)
+    until_epoch = until.timestamp()
+    return sum(
+        1
+        for val, (_date, day_start, day_end, _noon) in zip(solar_kwh, days, strict=True)
+        if val is None
+        and _day_expected_samples(day_start, day_end, until_epoch, interval_seconds)
+        >= MIN_EXPECTED_SAMPLES_FOR_PARTIAL
+    )
 
 
 def _net_day_kwh(solar_kwh, dining_kwh, bedroom_kwh):

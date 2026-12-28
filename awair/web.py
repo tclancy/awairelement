@@ -965,17 +965,41 @@ def _power_today_payload(dining_rows, bedroom_rows, solar_rows, since, now):
     }
 
 
-def _power_daily_payload(dining_rows, bedroom_rows, solar_rows, since, now):
+def _power_now_and_tz():
+    """Current UTC instant and process-local timezone for `/api/power`."""
+    local_now = datetime.now().astimezone()
+    return local_now.astimezone(UTC), local_now.tzinfo
+
+
+def _power_since(spec, now, tz):
+    """Local midnight starting `/api/power`'s calendar-day window, in UTC.
+
+    `today` starts at today's local midnight (1 calendar day); `7d` and `30d`
+    start `days - 1` calendar days earlier so every historical `kWh/day` bar
+    spans a full 24-hour local calendar day instead of slicing mid-day through
+    the oldest date and dropping its daylight solar production and daytime HVAC
+    draw.
+    """
+    days = 1 if spec["days"] == "today" else spec["days"]
+    start_date = now.astimezone(tz).date() - timedelta(days=days - 1)
+    return datetime(
+        start_date.year, start_date.month, start_date.day, tzinfo=tz
+    ).astimezone(UTC)
+
+
+def _power_daily_payload(dining_rows, bedroom_rows, solar_rows, since, now, tz):
     """Diverging daily kWh bar payload for `/api/power?range=7d|30d`."""
     since_epoch = since.timestamp()
-    tz = datetime.now().astimezone().tzinfo
+    until_epoch = now.timestamp()
     dining_windows = _countable_windows(
         dining_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
     )
     bedroom_windows = _countable_windows(
         bedroom_rows, _POWER_MINISPLIT_COLUMNS, since_epoch
     )
-    solar_in_range = [(ep, w) for ep, w in solar_rows if ep >= since_epoch]
+    solar_in_range = [
+        (ep, w) for ep, w in solar_rows if since_epoch <= ep <= until_epoch
+    ]
     bars = power.daily_bars(
         dining_windows,
         bedroom_windows,
@@ -986,7 +1010,13 @@ def _power_daily_payload(dining_rows, bedroom_rows, solar_rows, since, now):
         solar_production.SOURCE_INTERVAL_SECONDS,
     )
     partial_days = sum(1 for flag in bars["solar_partial"] if flag)
-    missing_days = sum(1 for val in bars["solar_kwh"] if val is None)
+    missing_days = power.missing_solar_days(
+        bars["solar_kwh"],
+        since,
+        now,
+        tz,
+        solar_production.SOURCE_INTERVAL_SECONDS,
+    )
     return {
         "mode": "daily_kwh",
         "unit": "kWh",
@@ -1610,8 +1640,8 @@ def create_app(db_path=None):
         and honest all-in Rate R cost.
         """
         range_name, spec = _range_name_and_spec()
-        since = _since_for(spec)
-        now = datetime.now(UTC)
+        now, tz = _power_now_and_tz()
+        since = _power_since(spec, now, tz)
         ms_lookback = since - timedelta(seconds=_minisplit_carry_max_age_seconds())
         solar_lookback = since - timedelta(seconds=_solar_carry_max_age_seconds())
         conn = connect()
@@ -1631,7 +1661,7 @@ def create_app(db_path=None):
             )
         else:
             body = _power_daily_payload(
-                dining_rows, bedroom_rows, solar_rows, since, now
+                dining_rows, bedroom_rows, solar_rows, since, now, tz
             )
         return jsonify(body)
 
